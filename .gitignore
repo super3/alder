@@ -3,7 +3,6 @@ logs
 *.log
 npm-debug.log*
 yarn-debug.log*
-yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
@@ -23,15 +22,11 @@ dist-ssr
 *.sln
 *.sw?
 
-# Server secrets
-.env
-coverage
-
-# Console (plaid/mercury dashboard) secrets
-console/.env
-console/.plaid_token
-
-# Python (console dashboard)
+# Python
 __pycache__/
 *.pyc
 .coverage
+
+# Secrets — never commit
+.env
+.plaid_token
