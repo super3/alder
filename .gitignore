@@ -26,3 +26,12 @@ dist-ssr
 # Server secrets
 .env
 coverage
+
+# Console (plaid/mercury dashboard) secrets
+console/.env
+console/.plaid_token
+
+# Python (console dashboard)
+__pycache__/
+*.pyc
+.coverage
