@@ -1,28 +1,35 @@
-"""Mercury API client with simple TTL cache.
+"""Mercury API client with a TTL cache.
 
 Reads MERCURY_API_TOKEN from .env (or the environment).
 """
 
 import json
 import os
-import time
 import urllib.request
-from pathlib import Path
+
+from alder.cache import TTLCache
+from alder.envfile import read as read_env_file
+from alder.paths import app_root
 
 API = "https://api.mercury.com/api/v1"
 CACHE_TTL = 3600  # seconds between API refreshes (1 hour); UI redraws every 10s
+
+_cache = TTLCache(CACHE_TTL)
+
+
+def _env_file():
+    return app_root() / ".env"
 
 
 def load_token():
     token = os.environ.get("MERCURY_API_TOKEN")
     if token:
         return token
-    env_file = Path(__file__).parent / ".env"
+    env_file = _env_file()
     if env_file.exists():
-        for line in env_file.read_text().splitlines():
-            line = line.strip()
-            if line.startswith("MERCURY_API_TOKEN="):
-                return line.split("=", 1)[1].strip()
+        token = read_env_file(env_file).get("MERCURY_API_TOKEN", "")
+        if token:
+            return token
     raise RuntimeError("MERCURY_API_TOKEN not found in environment or .env")
 
 
@@ -39,25 +46,14 @@ def _get(path, params=""):
         return json.load(resp)
 
 
-_cache = {}  # key -> (timestamp, value)
-
-
-def cached(key, fetch):
-    now = time.time()
-    if key in _cache and now - _cache[key][0] < CACHE_TTL:
-        return _cache[key][1]
-    value = fetch()
-    _cache[key] = (now, value)
-    return value
-
-
 def accounts():
     """All accounts, cached for CACHE_TTL seconds."""
-    return cached("accounts", lambda: _get("accounts")["accounts"])
+    return _cache.get_or_fetch("accounts",
+                               lambda: _get("accounts")["accounts"])
 
 
 def transactions(account_id, limit=10):
-    return cached(
+    return _cache.get_or_fetch(
         f"tx:{account_id}:{limit}",
-        lambda: _get("transactions", f"accountId={account_id}&limit={limit}")["transactions"],
-    )
+        lambda: _get("transactions",
+                     f"accountId={account_id}&limit={limit}")["transactions"])

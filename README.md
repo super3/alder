@@ -32,7 +32,7 @@ then connect an account either:
 - in the dashboard: press `a` (or Enter on the top-bar option) — this opens
   Plaid Link in your browser and saves the access token to `.plaid_token`
   (chmod 600, gitignored), or
-- from the CLI: `python3 plaid_setup.py --link` (also `--show`, or pass a
+- from the CLI: `python3 -m alder.plaid_setup --link` (also `--show`, or pass a
   public token to exchange it directly)
 
 ## Using the dashboard
@@ -61,12 +61,26 @@ command on every push and PR via `.github/workflows/test.yml`.
 ## Project structure
 
 ```
-dashboard.py      terminal UI: list/detail views, key handling, redraw loop
-mercury.py        Mercury API client (checking) with TTL cache
-plaid.py          Plaid API client (credit cards), normalized to Mercury's shapes
-plaid_setup.py    one-time Plaid Link CLI for saving the access token
+dashboard.py      entry point (python3 dashboard.py)
+alder/
+  app.py            main loop: signals, redraw cadence, hot reload
+  views.py          screen construction and rendering
+  keys.py           keypress handling
+  state.py          shared UI state
+  fetching.py       background Mercury/Plaid data fetching
+  linking.py        in-app Plaid Link flow
+  mercury.py        Mercury API client (checking)
+  plaid.py          Plaid API client (credit cards), normalized to Mercury's shapes
+  plaid_link.py     Plaid Link browser handshake
+  plaid_setup.py    one-time Plaid Link CLI for saving the access token
+  accounts.py       account model: classification, labels, balances
+  transactions.py   transaction rows and tax matching
+  terminal.py       ANSI primitives: colors, boxes, sizing
+  formatting.py     money and date formatting
+  cache.py          TTL cache; envfile.py  .env parsing
+  paths.py          where the local secrets live
 design.md         the terminal-dashboard style guide the UI follows
-tests/            unittest suite (network mocked)
+tests/            unittest suite, one file per module (network mocked)
 site/             static landing page deployed to GitHub Pages
 ```
 

@@ -1,27 +1,29 @@
-"""Plaid API client for credit-card data, with TTL cache.
+"""Plaid API client for credit-card data, with a TTL cache.
 
 Config (environment or .env):
     PLAID_CLIENT_ID   from the Plaid Dashboard
     PLAID_SECRET      sandbox / development / production secret
     PLAID_ENV         sandbox | development | production (default: sandbox)
     PLAID_ACCESS_TOKEN optional; otherwise read from .plaid_token
-                       (created by plaid_setup.py)
+                       (created by alder.plaid_setup)
 
 Account and transaction data is normalized into the same shape
 mercury.py returns, so the dashboard can render both sources
 side by side (checking -> CASH, credit -> CREDIT).
+
+The browser Link handshake lives in plaid_link.py.
 """
 
-import http.server
 import json
 import os
-import threading
 import time
 import urllib.error
 import urllib.request
-import webbrowser
 from datetime import date, timedelta
-from pathlib import Path
+
+from alder.cache import TTLCache
+from alder.envfile import read as read_env_file
+from alder.paths import app_root
 
 ENVS = {
     "sandbox": "https://sandbox.plaid.com",
@@ -31,27 +33,15 @@ ENVS = {
 CACHE_TTL = 3600          # seconds between API refreshes (1 hour)
 TXN_DAYS = 90             # transaction window pulled from Plaid
 TXN_PAGE_CAP = 100        # /transactions/get silently caps results at this
-TOKEN_FILE = Path(__file__).parent / ".plaid_token"
-ENV_FILE = Path(__file__).parent / ".env"
+TOKEN_FILE = app_root() / ".plaid_token"
+ENV_FILE = app_root() / ".env"
 
-_cache = {}  # key -> (timestamp, value)
-
-
-def _env_file_values():
-    if not ENV_FILE.exists():
-        return {}
-    vals = {}
-    for line in ENV_FILE.read_text().splitlines():
-        line = line.strip()
-        if line and not line.startswith("#") and "=" in line:
-            k, v = line.split("=", 1)
-            vals[k.strip()] = v.strip()
-    return vals
+_cache = TTLCache(CACHE_TTL)
 
 
 def config():
     """Return (client_id, secret, base_url); raise RuntimeError if unset."""
-    file_vals = _env_file_values()
+    file_vals = read_env_file(ENV_FILE)
 
     def get(name):
         return os.environ.get(name) or file_vals.get(name) or ""
@@ -72,7 +62,8 @@ def load_access_token():
     if not token and TOKEN_FILE.exists():
         token = TOKEN_FILE.read_text().strip()
     if not token:
-        raise RuntimeError("no Plaid access token — run plaid_setup.py first")
+        raise RuntimeError(
+            "no Plaid access token — run python3 -m alder.plaid_setup first")
     return token
 
 
@@ -119,35 +110,6 @@ def exchange_public_token(public_token):
     return data["access_token"]
 
 
-LINK_PAGE = """<!doctype html>
-<html><head><meta charset="utf-8"><title>Plaid setup</title></head>
-<body style="font-family:sans-serif;padding:40px">
-<h2>Connect your account</h2>
-<p id="status">Opening Plaid Link&hellip;</p>
-<script src="https://cdn.plaid.com/link/v2/stable/link-initialize.js"></script>
-<script>
-var handler = Plaid.create({
-  token: __LINK_TOKEN__,
-  onSuccess: function (public_token, metadata) {
-    document.getElementById('status').textContent = 'Connecting\u2026';
-    fetch('/public-token', {
-      method: 'POST',
-      body: JSON.stringify({public_token: public_token})
-    }).then(function (r) { return r.json(); }).then(function (d) {
-      document.getElementById('status').textContent =
-        d.ok ? 'Connected! You can close this page.' : ('Error: ' + d.error);
-    });
-  },
-  onExit: function () {
-    document.getElementById('status').textContent = 'Link closed.';
-  }
-});
-handler.open();
-</script>
-</body></html>
-"""
-
-
 def save_token(token):
     """Persist an access token with owner-only permissions."""
     TOKEN_FILE.write_text(token)
@@ -159,102 +121,19 @@ def reset_cache():
     _cache.clear()
 
 
-def link_access_token(port=8765, open_browser=True, status=None,
-                      cancel=None, timeout=600):
-    """Run the Plaid Link handshake; save and return a fresh access token.
-
-    Serves the Link page on 127.0.0.1, opens the browser, and blocks until
-    the user finishes — `status(msg)` reports progress, `cancel` (an Event)
-    aborts, `timeout` bounds the wait. Raises RuntimeError on failure.
-    """
-    link_token = _post(
-        "/link/token/create",
-        {"client_name": "Finance Dashboard",
-         "country_codes": ["US"],
-         "language": "en",
-         "products": ["transactions"],  # balances + transaction history
-         "user": {"client_user_id": "fintest-dashboard"}})["link_token"]
-    done = threading.Event()
-    exchanged = {}
-
-    class Handler(http.server.BaseHTTPRequestHandler):
-        def log_message(self, *a):
-            pass
-
-        def do_GET(self):
-            if self.path != "/":
-                self.send_error(404)
-                return
-            body = LINK_PAGE.replace("__LINK_TOKEN__",
-                                     json.dumps(link_token)).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def do_POST(self):
-            ok, err = False, "unknown endpoint"
-            if self.path == "/public-token":
-                try:
-                    n = int(self.headers.get("Content-Length", 0))
-                    pt = json.loads(self.rfile.read(n))["public_token"]
-                    token = exchange_public_token(pt)
-                    save_token(token)
-                    exchanged["token"] = token
-                    ok, err = True, None
-                except Exception as e:  # noqa: BLE001 — report to browser
-                    err = str(e)
-            body = json.dumps({"ok": ok, "error": err}).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-            if ok:
-                done.set()
-
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    url = f"http://127.0.0.1:{port}/"
-    if status:
-        status(f"Link page at {url} — connect your account in the browser")
-    try:
-        if open_browser:
-            webbrowser.open(url)
-        deadline = time.time() + timeout
-        while not done.wait(0.2):
-            if cancel is not None and cancel.is_set():
-                raise RuntimeError("cancelled")
-            if time.time() > deadline:
-                raise RuntimeError("timed out waiting for Plaid Link")
-    finally:
-        server.shutdown()
-        server.server_close()
-    return exchanged.get("token", "")
-
-
-def cached(key, fetch):
-    now = time.time()
-    if key in _cache and now - _cache[key][0] < CACHE_TTL:
-        return _cache[key][1]
-    value = fetch()
-    _cache[key] = (now, value)
-    return value
-
-
 def accounts():
     """Raw Plaid accounts, cached for CACHE_TTL seconds."""
-    return cached("plaid:accounts",
-                  lambda: _post("/accounts/get",
-                                {"access_token": load_access_token()})["accounts"])
+    return _cache.get_or_fetch(
+        "plaid:accounts",
+        lambda: _post("/accounts/get",
+                      {"access_token": load_access_token()})["accounts"])
 
 
 def transactions():
     """Raw Plaid transactions (last TXN_DAYS), cached, fully paginated."""
     end = date.today()
     start = end - timedelta(days=TXN_DAYS)
-    return cached(
+    return _cache.get_or_fetch(
         f"plaid:txns:{start}:{end}",
         lambda: _fetch_all_transactions(start.isoformat(), end.isoformat()))
 
@@ -311,7 +190,7 @@ def _fetch_institution():
 def institution_name():
     """Linked institution's display name (e.g. 'Chase'); '' when unknown."""
     try:
-        return cached("plaid:institution", _fetch_institution)
+        return _cache.get_or_fetch("plaid:institution", _fetch_institution)
     except RuntimeError:
         # cache the fallback so a failing lookup isn't retried every cycle
         _cache["plaid:institution"] = (time.time(), "")

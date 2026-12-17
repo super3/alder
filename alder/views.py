@@ -1,0 +1,220 @@
+"""Screen construction and rendering: top bar, sections, views, frames."""
+
+import sys
+
+from alder.accounts import acct_balance, acct_label, acct_tail, is_cash, is_credit
+from alder.formatting import fmt_bal
+from alder.state import _link, _state, _state_lock, _ui, freshness
+from alder.terminal import (BOLD, BG, CYAN, DIM, GREEN, GREY, HIDE_CURSOR, HOME,
+                      MAGENTA, RED, RESET, box, fit, highlight, screen_size,
+                      spread, strip)
+from alder.transactions import CAT_W, DATE_W, is_tax_related, txn_header, txn_line
+
+
+def footer(hint, refresh=False):
+    """Dim key legend along the bottom of a view."""
+    text = f"{hint}  q quit"
+    if refresh:
+        text += " · refresh 10s · data cached 1h"
+    return f"{DIM}{text}{RESET}"
+
+
+def top_bar(W, data, error, page=None, connect=False):
+    data = data or []
+    left = f"{CYAN}FINANCE{RESET}"
+    if page is not None:
+        # tabs: active one bright, the other dim
+        tabs = "  ".join(
+            f"{CYAN}{BOLD}[{lbl}]{RESET}" if p == page else f"{DIM}{lbl}{RESET}"
+            for p, lbl in (("finance", "Accounts"), ("taxes", "Taxes")))
+        left = f"{left}  {tabs}"
+    if error and error != "loading\u2026":
+        right = f"{RED}♦ ERROR{RESET}"
+    elif error == "loading\u2026":
+        right = f"{DIM}○ loading…{RESET}"
+    elif data:
+        right = f"{GREEN}● all ok{RESET}"
+    else:
+        right = f"{DIM}○ no data{RESET}"
+    if connect:
+        # selectable option at the far right; up-arrow from the first
+        # account lands here (sel == -1) and enter activates it
+        if _ui["sel"] == -1:
+            conn = f"{BG}{BOLD}{CYAN}[+ Connect]{RESET}"
+        else:
+            conn = f"{CYAN}[+ Connect]{RESET}"
+        right = f"{right}  {conn}"
+    top_line = left
+    inner = W - 4
+    avail = max(inner - len(strip(right)) - 1, 0)
+    if len(strip(top_line)) > avail:
+        top_line = strip(top_line)[:avail]
+    gap = inner - len(strip(top_line)) - len(strip(right))
+    top_line = top_line + " " * max(gap, 1) + right
+    return [CYAN + "┌" + "─" * (W - 2) + "┐" + RESET,
+            CYAN + "│" + RESET + " " + top_line + " " + CYAN + "│" + RESET,
+            CYAN + "└" + "─" * (W - 2) + "┘" + RESET]
+
+
+def account_card(W, acct, selected, fresh):
+    """Two-line card: name + balance over kind + data freshness."""
+    inner = W - 4
+    bal = acct_balance(acct)
+    mark = f"{CYAN}{BOLD}›{RESET}" if selected else " "
+    name = f"{MAGENTA}{BOLD if selected else ''}{acct_label(acct)}{RESET}"
+    kind = f"{DIM}{acct.get('kind', '').capitalize()}{RESET}"
+    card = [
+        spread(f"{mark} {name}", f"{GREEN}{BOLD}{fmt_bal(bal)}{RESET}", inner),
+        spread(f"  {kind}", f"{GREY}{fresh}{RESET}", inner),
+    ]
+    if selected:
+        card = [highlight(c, inner) for c in card]
+    return card
+
+
+def account_section(W, data, name, base=0, empty_msg="no accounts"):
+    """Selectable box: one card per account, with a total in the title.
+
+    `base` is the number of accounts preceding this section in selection
+    order (the CASH list), so the › marker tracks the global selection.
+    """
+    sel = _ui["sel"]
+    fresh = freshness()
+    total = sum(acct_balance(a) for a, _ in data)
+    title = f"{name} ({GREEN}{fmt_bal(total)}{RESET})"
+    if not data:
+        return box(title, CYAN, ["", f"{DIM}{empty_msg}{RESET}", ""], W)
+    rows = []
+    for i, (acct, _txns) in enumerate(data):
+        if i:
+            rows.append("")  # separate account cards
+        rows += account_card(W, acct, base + i == sel, fresh)
+    return box(title, CYAN, rows, W)
+
+
+def taxes_section(W, data):
+    """TAXES box: tax-related transactions across all accounts, newest first."""
+    matches = [(a, t) for a, txns in data for t in txns if is_tax_related(t)]
+    matches.sort(key=lambda at: at[1].get("postedAt") or "", reverse=True)
+    total = sum(abs(t.get("amount") or 0) for _, t in matches)
+    title = f"TAXES ({GREEN}${total:,.2f}{RESET})"
+    if not matches:
+        return box(title, CYAN,
+                   ["", f"{DIM}no tax transactions{RESET}", ""], W)
+    desc_w = max(16, W - 4 - DATE_W - CAT_W - 14 - 2 - 10)
+    body = [""]
+    for _, t in matches[:8]:
+        body.append(txn_line(t, desc_w))
+    if len(matches) > 8:
+        body.append(f"{DIM}… and {len(matches) - 8} more{RESET}")
+    body.append("")
+    return box(title, CYAN, body, W)
+
+
+def linking_view(W, data):
+    """Plaid Link in progress: status, or the error with a way back."""
+    if _link["error"]:
+        body = ["", f"  {RED}{_link['error'][:W - 8]}{RESET}", "",
+                f"  {DIM}press esc to go back{RESET}", ""]
+        hint = "esc back"
+    else:
+        status = _link["status"] or "Opening Plaid Link\u2026"
+        body = ["", f"  {status[:W - 8]}", "",
+                f"  {DIM}finish in the browser window · esc cancels{RESET}", ""]
+        hint = "esc cancel"
+    return (top_bar(W, data, None, _ui["page"]) + [""]
+            + box("CONNECT ACCOUNT", CYAN, body, W)
+            + ["", footer(hint)])
+
+
+def list_view(W, cash, credit):
+    return (top_bar(W, cash, None, _ui["page"], connect=True) + [""]
+            + account_section(W, cash, "CASH")
+            + [""]
+            + account_section(W, credit, "CREDIT CARDS", base=len(cash),
+                              empty_msg="no credit cards")
+            + ["", footer("↑/↓ select  ⏎ open  ←/→ tabs", refresh=True)])
+
+
+def taxes_view(W, cash, data):
+    return (top_bar(W, cash, None, _ui["page"], connect=True) + [""]
+            + taxes_section(W, data)
+            + ["", footer("←/→ tabs", refresh=True)])
+
+
+def detail_view(W, H, data):
+    """Transactions for the selected account, scrollable."""
+    # while the top-bar option is focused (sel == -1), keep showing the
+    # account that was open before it (remembered in _ui["dsel"])
+    idx = _ui["sel"] if _ui["sel"] >= 0 else _ui.get("dsel", 0)
+    sel = min(max(idx, 0), max(len(data) - 1, 0))
+    acct, txns = data[sel]
+    # rows for txns: screen - topbar(3) - blanks(2) - box borders(2)
+    #               - summary(1) - header(1) - legend(1)
+    max_rows = max(H - 10, 3)
+    off = max(0, min(_ui["offset"], max(len(txns) - max_rows, 0)))
+    _ui["offset"] = off
+
+    bal = acct_balance(acct)
+    end = min(off + max_rows, len(txns))
+    inner = W - 4
+    left = (f"{DIM}TRANSACTIONS{RESET} {GREY}{len(txns)}{RESET}   "
+            f"{DIM}SHOWING{RESET} {GREY}{off + 1}-{end}{RESET}")
+    right = f"{DIM}BALANCE{RESET} {GREEN}{BOLD}{fmt_bal(bal)}{RESET}"
+    summary = spread(left, right, inner)
+    desc_w = max(16, W - 4 - DATE_W - CAT_W - 14 - 2 - 10)
+    body = ["", summary, "", txn_header(desc_w)]
+    window = txns[off:end]
+    if window:
+        for t in window:
+            body.append(txn_line(t, desc_w))
+    else:
+        body.append(f"{DIM}no transactions{RESET}")
+    tail = acct_tail(acct)
+    title = f"ACCOUNT · {acct_label(acct)}" + (f" {tail}" if tail else "") + " · TRANSACTIONS"
+    return (top_bar(W, data, None, _ui["page"], connect=True) + [""]
+            + box(title, MAGENTA, body, W)
+            + ["", footer("↑/↓ scroll  esc/← back", refresh=True)])
+
+
+def build_screen():
+    W, H = screen_size()
+
+    with _state_lock:
+        data = _state["data"]
+        error = _state["error"]
+    if data is None and error is None:
+        data, error = [], "loading\u2026"
+
+    if error and not data:
+        title = "ERROR" if error != "loading\u2026" else "LOADING"
+        color = RED if error != "loading\u2026" else DIM
+        return (top_bar(W, data, error) + [""]
+                + box(title, color, ["", f"{error[:W - 8]}", ""], W))
+    cash = [d for d in data if is_cash(d[0])]
+    credit = [d for d in data if is_credit(d[0])]
+    # selection spans CASH then CREDIT; hidden kinds (loans, investments)
+    # are not navigable at all
+    _ui["sel"] = min(_ui["sel"], max(len(cash) + len(credit) - 1, 0))
+    if _ui["view"] == "linking":
+        return linking_view(W, data)  # the flow wins over any page
+    if _ui["page"] == "taxes":
+        return taxes_view(W, cash, data)
+    if _ui["view"] == "detail" and (cash or credit):
+        return detail_view(W, H, cash + credit)
+    return list_view(W, cash, credit)
+
+
+def render():
+    frame = build_screen()
+    _, H = screen_size()
+    frame = frame[:H]  # clip so we never draw past the bottom row
+    # Absolute positioning + full clear: no newlines at all, so nothing can
+    # scroll the screen and stale frames can never survive into the next draw.
+    out = ["\x1b[2J"]
+    for i, row in enumerate(frame):
+        out.append(f"\x1b[{i + 1};1H" + row + "\x1b[K")
+    out.append(HOME)
+    out.append(HIDE_CURSOR)
+    sys.stdout.write("".join(out))
+    sys.stdout.flush()
