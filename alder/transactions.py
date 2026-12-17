@@ -1,0 +1,50 @@
+"""Transaction rows: category resolution, rendering, and tax matching."""
+
+from alder.formatting import age_color, date_str
+from alder.terminal import BOLD, CYAN, DIM, GREEN, GREY, RESET, YELLOW
+
+DATE_W = 13   # 'Aug 10, 2026'
+CAT_W = 22    # category column width
+
+
+def txn_category(t):
+    """Mercury category name, falling back to mercuryCategory/kind."""
+    return ((t.get("categoryData") or {}).get("name")
+            or t.get("mercuryCategory")
+            or t.get("kind")
+            or "")
+
+
+def txn_line(t, desc_w=25, cat_w=CAT_W):
+    iso = t.get("postedAt") or t.get("createdAt", "")
+    amt = t.get("amount") or 0
+    # To/From: counterparty (nickname preferred), arrow shows direction
+    cp = (t.get("counterpartyNickname") or t.get("counterpartyName")
+          or t.get("merchant_name") or t.get("bankDescription")
+          or t.get("note") or "")
+    desc = (f"{'→ ' if amt < 0 else '← '}{cp}")[:desc_w]
+    cat = txn_category(t)[:cat_w]
+    amt_str = f"{'-' if amt < 0 else '+'}{abs(amt):,.2f}"
+    amt_color = GREEN if amt >= 0 else GREY
+    status = t.get("status", "?")
+    status_color = GREEN if status in ("sent", "posted", "completed") else YELLOW
+    return (f"{age_color(iso)}{date_str(iso):<{DATE_W}}{RESET}"
+            f"{GREY}{desc:<{desc_w}}{RESET}"
+            f"{CYAN}{cat:<{cat_w}}{RESET}"
+            f"{amt_color}{amt_str:>12}{RESET}  "
+            f"{status_color}{status:<8}{RESET}")
+
+
+def txn_header(desc_w=25, cat_w=CAT_W):
+    return (f"{DIM}{BOLD}{'DATE':<{DATE_W}}{'TO / FROM':<{desc_w}}"
+            f"{'CATEGORY':<{cat_w}}{'AMOUNT':>12}  {'STATUS':<8}{RESET}")
+
+
+def is_tax_related(t):
+    """True when a transaction looks tax-related (category or counterparty)."""
+    cat = txn_category(t).lower()
+    cp = " ".join(str(t.get(k) or "") for k in
+                  ("counterpartyName", "counterpartyNickname", "note",
+                   "bankDescription", "merchant_name")).lower()
+    return ("tax" in cat or "irs" in cat
+            or "tax" in cp or "irs" in cp)

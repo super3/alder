@@ -2,9 +2,9 @@
 """One-time Plaid setup: connect an account and save the access token.
 
 Usage:
-    python3 plaid_setup.py --link            open Plaid Link in a browser
-    python3 plaid_setup.py <public_token>    exchange a token you have
-    python3 plaid_setup.py --show            show saved token + accounts
+    python3 -m alder.plaid_setup --link            open Plaid Link in a browser
+    python3 -m alder.plaid_setup <public_token>    exchange a token you have
+    python3 -m alder.plaid_setup --show            show saved token + accounts
 
 The dashboard runs the same flow in-app: press 'a' on the Accounts page.
 Requires PLAID_CLIENT_ID and PLAID_SECRET in .env (or the environment).
@@ -13,8 +13,10 @@ The resulting access token is stored in .plaid_token (gitignored, chmod 600).
 
 import sys
 
-import plaid
-from dashboard import acct_balance, fmt_bal
+from alder import plaid
+from alder import plaid_link
+from alder.accounts import acct_balance
+from alder.formatting import fmt_bal
 
 # token saving lives with the Plaid client; re-exported for the CLI + tests
 save_token = plaid.save_token
@@ -33,8 +35,8 @@ def show():
 def do_link(port=8765, open_browser=True):
     """Serve the Link page locally; block until a token is received."""
     try:
-        plaid.link_access_token(port=port, open_browser=open_browser,
-                                status=print)
+        plaid_link.link_access_token(port=port, open_browser=open_browser,
+                                     status=print)
     except KeyboardInterrupt:
         print("\naborted")
 

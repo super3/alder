@@ -1,0 +1,367 @@
+#!/usr/bin/env python3
+"""Tests for plaid.py: config, API client, and normalization."""
+
+import contextlib
+import io
+import json
+import os
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+from pathlib import Path
+from unittest import mock
+
+from alder import accounts
+from alder import plaid
+from tests.support import FakeResponse
+
+
+class TestPlaidConfig(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.env_file = Path(self.tmp.name) / ".env"
+        self.token_file = Path(self.tmp.name) / ".plaid_token"
+        self.stack = contextlib.ExitStack()
+        self.stack.enter_context(mock.patch.object(plaid, "ENV_FILE", self.env_file))
+        self.stack.enter_context(mock.patch.object(plaid, "TOKEN_FILE", self.token_file))
+        self.stack.enter_context(mock.patch.dict(os.environ, {}, clear=True))
+
+    def tearDown(self):
+        self.stack.close()
+        self.tmp.cleanup()
+
+    def test_config_missing_raises(self):
+        with self.assertRaises(RuntimeError):
+            plaid.config()
+
+    def test_config_from_env(self):
+        os.environ.update({"PLAID_CLIENT_ID": "cid", "PLAID_SECRET": "sec"})
+        cid, secret, base = plaid.config()
+        self.assertEqual((cid, secret), ("cid", "sec"))
+        self.assertEqual(base, "https://sandbox.plaid.com")  # default env
+
+    def test_config_from_env_file(self):
+        self.env_file.write_text(
+            "# comment\nPLAID_CLIENT_ID=filecid\nPLAID_SECRET=filesec\n"
+            "PLAID_ENV=development\n")
+        cid, secret, base = plaid.config()
+        self.assertEqual((cid, secret), ("filecid", "filesec"))
+        self.assertEqual(base, "https://development.plaid.com")
+
+    def test_config_bad_env_raises(self):
+        os.environ.update({"PLAID_CLIENT_ID": "c", "PLAID_SECRET": "s",
+                           "PLAID_ENV": "staging"})
+        with self.assertRaises(RuntimeError):
+            plaid.config()
+
+    def test_access_token_from_env(self):
+        os.environ["PLAID_ACCESS_TOKEN"] = "access-env"
+        self.assertEqual(plaid.load_access_token(), "access-env")
+
+    def test_access_token_from_file(self):
+        self.token_file.write_text("access-file\n")
+        self.assertEqual(plaid.load_access_token(), "access-file")
+
+    def test_access_token_missing_raises(self):
+        with self.assertRaises(RuntimeError):
+            plaid.load_access_token()
+
+    def test_configured(self):
+        self.assertFalse(plaid.configured())
+        os.environ.update({"PLAID_CLIENT_ID": "c", "PLAID_SECRET": "s",
+                           "PLAID_ACCESS_TOKEN": "a"})
+        self.assertTrue(plaid.configured())
+
+
+class TestPlaidApi(unittest.TestCase):
+    def setUp(self):
+        plaid._cache.clear()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.token_file = Path(self.tmp.name) / ".plaid_token"
+        self.stack = contextlib.ExitStack()
+        self.stack.enter_context(mock.patch.object(plaid, "ENV_FILE",
+                                                   Path(self.tmp.name) / "noenv"))
+        self.stack.enter_context(mock.patch.object(plaid, "TOKEN_FILE", self.token_file))
+        self.stack.enter_context(mock.patch.dict(os.environ, {
+            "PLAID_CLIENT_ID": "cid", "PLAID_SECRET": "sec",
+            "PLAID_ACCESS_TOKEN": "access-x"}))
+
+    def tearDown(self):
+        self.stack.close()
+        plaid._cache.clear()
+        self.tmp.cleanup()
+
+    def http_error(self, body, code=400):
+        return urllib.error.HTTPError(
+            "https://sandbox.plaid.com/x", code, "Bad Request", {},
+            io.BytesIO(body))
+
+    def test_post_injects_keys_and_parses(self):
+        payload = {"accounts": [{"account_id": "a1"}]}
+        with mock.patch("urllib.request.urlopen",
+                        return_value=FakeResponse(payload)) as m:
+            result = plaid.accounts()
+        self.assertEqual(result, [{"account_id": "a1"}])
+        req = m.call_args[0][0]
+        body = json.loads(req.data)
+        self.assertEqual(body["client_id"], "cid")
+        self.assertEqual(body["secret"], "sec")
+        self.assertEqual(body["access_token"], "access-x")
+
+    def test_http_error_json_body(self):
+        err = self.http_error(json.dumps(
+            {"error_code": "INVALID_TOKEN", "error_message": "bad token"}).encode())
+        with mock.patch("urllib.request.urlopen", side_effect=err):
+            with self.assertRaises(RuntimeError) as cm:
+                plaid.accounts()
+        self.assertIn("INVALID_TOKEN", str(cm.exception))
+        self.assertIn("bad token", str(cm.exception))
+
+    def test_http_error_invalid_api_keys_gets_env_hint(self):
+        err = self.http_error(json.dumps(
+            {"error_code": "INVALID_API_KEYS",
+             "error_message": "invalid client_id or secret provided"}).encode())
+        with mock.patch("urllib.request.urlopen", side_effect=err):
+            with self.assertRaises(RuntimeError) as cm:
+                plaid.accounts()
+        self.assertIn("PLAID_ENV", str(cm.exception))
+
+    def test_http_error_non_json_body(self):
+        with mock.patch("urllib.request.urlopen",
+                        side_effect=self.http_error(b"not json", code=500)):
+            with self.assertRaises(RuntimeError) as cm:
+                plaid.accounts()
+        self.assertIn("HTTP 500", str(cm.exception))
+
+    def test_exchange_public_token(self):
+        with mock.patch("urllib.request.urlopen",
+                        return_value=FakeResponse(
+                            {"access_token": "access-new"})) as m:
+            self.assertEqual(plaid.exchange_public_token("public-x"),
+                             "access-new")
+        body = json.loads(m.call_args[0][0].data)
+        self.assertEqual(body["public_token"], "public-x")
+
+    def test_accounts_and_transactions_cached(self):
+        with mock.patch("urllib.request.urlopen",
+                        return_value=FakeResponse(
+                            {"accounts": [], "transactions": []})) as m:
+            plaid.accounts()
+            plaid.accounts()
+            plaid.transactions()
+            plaid.transactions()
+        self.assertEqual(m.call_count, 2)  # one per endpoint
+
+    def test_transactions_split_capped_range(self):
+        # a full-range response at the cap triggers a recursive split; the
+        # halves' results replace it, with boundary ids deduped
+        calls = []
+
+        def fake_post(path, payload):
+            calls.append(payload["start_date"] + ".." + payload["end_date"])
+            if len(calls) == 1:
+                return {"transactions": [{"transaction_id": str(i)}
+                                         for i in range(100)]}
+            if len(calls) == 2:
+                return {"transactions": [{"transaction_id": f"a{i}"}
+                                         for i in range(60)]}
+            # second half overlaps the first on one boundary id
+            return {"transactions": ([{"transaction_id": "a0"}]
+                                     + [{"transaction_id": f"b{i}"}
+                                        for i in range(59)])}
+        with mock.patch.object(plaid, "_post", side_effect=fake_post):
+            txns = plaid.transactions()
+        self.assertEqual(len(calls), 3)     # full range + two halves
+        self.assertEqual(len(txns), 119)    # 60 + 60 - 1 deduped
+
+    def test_transactions_split_on_total_transactions(self):
+        # total_transactions is authoritative even below the 100-row cap
+        calls = []
+
+        def fake_post(path, payload):
+            calls.append(1)
+            if len(calls) == 1:
+                return {"transactions": [{"transaction_id": "x"}],
+                        "total_transactions": 5}
+            return {"transactions": []}
+        with mock.patch.object(plaid, "_post", side_effect=fake_post):
+            txns = plaid.transactions()
+        self.assertEqual(len(calls), 3)  # full range + two halves
+        self.assertEqual(txns, [])
+
+    def test_transactions_capped_single_day_range_stops(self):
+        page = {"transactions": [{"transaction_id": str(i)}
+                                 for i in range(100)]}
+        with mock.patch.object(plaid, "_post", return_value=page) as m:
+            txns = plaid._fetch_all_transactions("2026-10-01", "2026-10-02")
+        self.assertEqual(len(txns), 100)
+        self.assertEqual(m.call_count, 1)  # a one-day range can't split
+
+    def test_transactions_stops_on_empty_page(self):
+        with mock.patch.object(plaid, "_post",
+                               return_value={"transactions": []}):
+            self.assertEqual(plaid.transactions(), [])
+
+    def test_transactions_missing_key_returns_empty(self):
+        with mock.patch.object(plaid, "_post", return_value={}):
+            self.assertEqual(plaid.transactions(), [])
+
+    def test_institution_name(self):
+        def fake_post(path, payload):
+            if path == "/item/get":
+                return {"item": {"institution_id": "ins_1"}}
+            return {"institution": {"name": "Chase"}}
+        with mock.patch.object(plaid, "_post", side_effect=fake_post):
+            self.assertEqual(plaid.institution_name(), "Chase")
+
+    def test_institution_name_failure_cached_empty(self):
+        calls = []
+
+        def fake_post(path, payload):
+            calls.append(path)
+            raise RuntimeError("boom")
+        with mock.patch.object(plaid, "_post", side_effect=fake_post):
+            self.assertEqual(plaid.institution_name(), "")
+            self.assertEqual(plaid.institution_name(), "")
+        self.assertEqual(calls, ["/item/get"])  # failure cached for the TTL
+
+    def test_institution_name_no_institution_id(self):
+        with mock.patch.object(plaid, "_post", return_value={}):
+            self.assertEqual(plaid.institution_name(), "")
+
+    def test_institution_name_missing_name(self):
+        def fake_post(path, payload):
+            if path == "/item/get":
+                return {"item": {"institution_id": "ins_1"}}
+            return {"institution": {}}
+        with mock.patch.object(plaid, "_post", side_effect=fake_post):
+            self.assertEqual(plaid.institution_name(), "")
+
+    def free_port(self):
+        import socket
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+        s.close()
+        return port
+
+    def test_link_access_token_cancel(self):
+        from alder import plaid_link
+        cancel = threading.Event()
+        cancel.set()
+        seen = []
+        with mock.patch.object(plaid, "_post",
+                               return_value={"link_token": "link-x"}), \
+             mock.patch("webbrowser.open"):
+            with self.assertRaises(RuntimeError):
+                plaid_link.link_access_token(port=self.free_port(),
+                                             cancel=cancel,
+                                             status=seen.append,
+                                             open_browser=False)
+        self.assertTrue(any("Link page" in m for m in seen))
+
+    def test_link_access_token_timeout(self):
+        from alder import plaid_link
+        with mock.patch.object(plaid, "_post",
+                               return_value={"link_token": "link-x"}), \
+             mock.patch("webbrowser.open"):
+            with self.assertRaises(RuntimeError):
+                plaid_link.link_access_token(port=self.free_port(),
+                                             timeout=0, open_browser=False)
+
+    def test_reset_cache(self):
+        plaid._cache["x"] = (time.time(), 1)
+        plaid.reset_cache()
+        self.assertEqual(plaid._cache, {})
+
+
+class TestPlaidNormalization(unittest.TestCase):
+    PLAID_ACCT = {
+        "account_id": "a1", "name": "Plaid Credit Card", "mask": "1234",
+        "type": "credit", "subtype": "credit card",
+        "balances": {"available": 3800.0, "current": 1200.0, "limit": 5000.0},
+    }
+
+    def setUp(self):
+        # institution lookup would hit the live API; keep these tests offline
+        patcher = mock.patch.object(plaid, "institution_name", return_value="")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+    PLAID_TXN = {
+        "transaction_id": "t1", "account_id": "a1", "amount": 50.0,
+        "date": "2026-09-01", "name": "Uber", "merchant_name": "Uber HQ",
+        "category": ["Travel", "Taxi"], "pending": False,
+    }
+
+    def test_normalized_accounts(self):
+        with mock.patch.object(plaid, "accounts",
+                               return_value=[self.PLAID_ACCT]):
+            a = plaid.normalized_accounts()[0]
+        self.assertEqual(a["provider"], "Plaid")
+        self.assertEqual(a["nickname"], "Credit Card")  # "Plaid " stripped
+        self.assertEqual(a["name"], "Credit Card ••1234")
+        self.assertEqual(a["kind"], "credit")
+        self.assertEqual(a["availableBalance"], 3800.0)
+        self.assertEqual(a["creditLimit"], 5000.0)
+        self.assertEqual(accounts.acct_label(a), "Plaid Credit")
+
+    def test_normalized_accounts_derives_available_credit(self):
+        # sandbox cards sometimes report available: null — derive from limit
+        acct = dict(self.PLAID_ACCT,
+                    balances={"available": None, "current": 410.0,
+                              "limit": 2000.0})
+        with mock.patch.object(plaid, "accounts", return_value=[acct]):
+            a = plaid.normalized_accounts()[0]
+        self.assertEqual(a["availableBalance"], 1590.0)  # 2000 - 410
+        self.assertEqual(a["currentBalance"], 410.0)
+
+    def test_normalized_accounts_keeps_non_plaid_names(self):
+        acct = dict(self.PLAID_ACCT, name="Chase Sapphire")
+        with mock.patch.object(plaid, "accounts", return_value=[acct]):
+            a = plaid.normalized_accounts()[0]
+        self.assertEqual(a["nickname"], "Chase Sapphire")
+
+    def test_normalized_accounts_use_institution_name(self):
+        with mock.patch.object(plaid, "institution_name",
+                               return_value="Chase"), \
+             mock.patch.object(plaid, "accounts",
+                               return_value=[self.PLAID_ACCT]):
+            a = plaid.normalized_accounts()[0]
+        self.assertEqual(a["provider"], "Chase")
+        self.assertEqual(accounts.acct_label(a), "Chase Credit")
+
+    def test_transactions_flip_sign_sort_and_filter(self):
+        old = dict(self.PLAID_TXN, transaction_id="old", date="2026-08-01",
+                   amount=-20.0)   # Plaid negative = inflow -> +20
+        new = dict(self.PLAID_TXN, transaction_id="new", date="2026-09-05",
+                   amount=75.0)    # Plaid positive = outflow -> -75
+        other = dict(self.PLAID_TXN, transaction_id="other", account_id="a2")
+        with mock.patch.object(plaid, "transactions",
+                               return_value=[old, new, other]):
+            txns = plaid.normalized_transactions("a1")
+        self.assertEqual([t["id"] for t in txns], ["new", "old"])  # newest first
+        self.assertEqual(txns[0]["amount"], -75.0)
+        self.assertEqual(txns[1]["amount"], 20.0)
+
+    def test_transactions_category_pending_and_defaults(self):
+        t = dict(self.PLAID_TXN, pending=True, category=[],
+                 name=None, merchant_name=None)
+        with mock.patch.object(plaid, "transactions", return_value=[t]):
+            txn = plaid.normalized_transactions()[0]
+        self.assertEqual(txn["status"], "pending")
+        self.assertEqual(txn["categoryData"]["name"], "")
+        self.assertEqual(txn["note"], "")
+        self.assertEqual(txn["categoryData"]["name"], "")
+
+    def test_transactions_most_specific_category(self):
+        with mock.patch.object(plaid, "transactions",
+                               return_value=[self.PLAID_TXN]):
+            txn = plaid.normalized_transactions()[0]
+        self.assertEqual(txn["categoryData"]["name"], "Taxi")
+        self.assertEqual(txn["status"], "posted")
+
+
+if __name__ == "__main__":
+    unittest.main()
