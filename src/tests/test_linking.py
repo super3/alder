@@ -13,7 +13,7 @@ from src import plaid_link
 from src import state
 from src import views
 from src.terminal import strip
-from tests.support import reset_ui, sample_data, set_state
+from src.tests.support import reset_ui, sample_data, set_state
 
 
 class TestLinking(unittest.TestCase):
@@ -26,7 +26,7 @@ class TestLinking(unittest.TestCase):
         reset_ui()
 
     def press(self, ch, rest, readable=True):
-        from tests.support import FakeSelect
+        from src.tests.support import FakeSelect
         with mock.patch("os.read", side_effect=rest):
             keys.handle_key(ch, 0, FakeSelect(readable))
 

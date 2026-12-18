@@ -14,7 +14,7 @@ from unittest import mock
 
 from src import plaid
 from src import plaid_setup
-from tests.support import FakeResponse
+from src.tests.support import FakeResponse
 
 
 class TestPlaidSetup(unittest.TestCase):

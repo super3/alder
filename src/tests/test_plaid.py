@@ -15,7 +15,7 @@ from unittest import mock
 
 from src import accounts
 from src import plaid
-from tests.support import FakeResponse
+from src.tests.support import FakeResponse
 
 
 class TestPlaidConfig(unittest.TestCase):

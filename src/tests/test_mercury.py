@@ -9,7 +9,7 @@ from unittest import mock
 
 from src import cache
 from src import mercury
-from tests.support import FakeResponse
+from src.tests.support import FakeResponse
 
 
 class TestMercuryClient(unittest.TestCase):

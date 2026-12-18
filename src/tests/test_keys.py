@@ -9,7 +9,7 @@ from src import keys
 from src import state
 from src.terminal import strip
 from src import views
-from tests.support import (SAMPLE_ACCT, FakeSelect, reset_ui, sample_data,
+from src.tests.support import (SAMPLE_ACCT, FakeSelect, reset_ui, sample_data,
                            set_state)
 
 

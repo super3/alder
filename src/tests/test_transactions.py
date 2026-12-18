@@ -4,7 +4,7 @@
 import unittest
 
 from src.terminal import strip
-from tests.support import SAMPLE_TXN
+from src.tests.support import SAMPLE_TXN
 from src.transactions import is_tax_related, txn_category, txn_header, txn_line
 
 

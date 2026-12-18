@@ -6,7 +6,7 @@
 [run]
 source = .
 omit =
-    tests/*
+    src/tests/*
     site/*
     build/*
     dist/*

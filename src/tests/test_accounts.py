@@ -4,7 +4,7 @@
 import unittest
 
 from src.accounts import acct_balance, acct_label, acct_tail, is_cash, is_credit
-from tests.support import SAMPLE_ACCT
+from src.tests.support import SAMPLE_ACCT
 
 
 class TestLabels(unittest.TestCase):

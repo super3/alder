@@ -4,7 +4,7 @@
 import unittest
 
 from src.formatting import date_str, fmt_bal, parse_dt
-from tests.support import datetime_year
+from src.tests.support import datetime_year
 
 
 class TestFmtBal(unittest.TestCase):

@@ -8,7 +8,7 @@ from src import fetching
 from src import mercury
 from src import plaid
 from src import state
-from tests.support import SAMPLE_ACCT, FakeStop, set_state
+from src.tests.support import SAMPLE_ACCT, FakeStop, set_state
 
 
 class TestFetchLoop(unittest.TestCase):
