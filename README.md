@@ -53,7 +53,7 @@ The UI redraws every 10 seconds; API responses are cached for 1 hour
 ## Tests
 
 ```sh
-python3 -m unittest discover -t . -s tests -v
+python3 -m unittest discover -t . -s src/tests -v
 ```
 
 The suite mocks all network calls, so it runs offline. CI runs the same
@@ -65,7 +65,7 @@ To measure coverage locally:
 
 ```sh
 python3 -m pip install coverage
-python3 -m coverage run -m unittest discover -t . -s tests
+python3 -m coverage run -m unittest discover -t . -s src/tests
 python3 -m coverage report   # add -m for missing line numbers, or `html` for a browser report
 ```
 
@@ -90,8 +90,8 @@ src/
   formatting.py     money and date formatting
   cache.py          TTL cache; envfile.py  .env parsing
   paths.py          where the local secrets live
+  tests/            unittest suite, one file per module (network mocked)
 design.md         the terminal-dashboard style guide the UI follows
-tests/            unittest suite, one file per module (network mocked)
 site/             static landing page deployed to GitHub Pages
 ```
 

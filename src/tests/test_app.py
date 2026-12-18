@@ -13,7 +13,7 @@ import dashboard
 from src import mercury
 from src import state
 from src import terminal
-from tests.support import reset_ui, sample_data, set_state
+from src.tests.support import reset_ui, sample_data, set_state
 
 
 class TestRestoreTerminal(unittest.TestCase):
