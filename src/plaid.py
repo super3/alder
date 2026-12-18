@@ -5,7 +5,7 @@ Config (environment or .env):
     PLAID_SECRET      sandbox / development / production secret
     PLAID_ENV         sandbox | development | production (default: sandbox)
     PLAID_ACCESS_TOKEN optional; otherwise read from .plaid_token
-                       (created by alder.plaid_setup)
+                       (created by src.plaid_setup)
 
 Account and transaction data is normalized into the same shape
 mercury.py returns, so the dashboard can render both sources
@@ -21,9 +21,9 @@ import urllib.error
 import urllib.request
 from datetime import date, timedelta
 
-from alder.cache import TTLCache
-from alder.envfile import read as read_env_file
-from alder.paths import app_root
+from src.cache import TTLCache
+from src.envfile import read as read_env_file
+from src.paths import app_root
 
 ENVS = {
     "sandbox": "https://sandbox.plaid.com",
@@ -63,7 +63,7 @@ def load_access_token():
         token = TOKEN_FILE.read_text().strip()
     if not token:
         raise RuntimeError(
-            "no Plaid access token — run python3 -m alder.plaid_setup first")
+            "no Plaid access token — run python3 -m src.plaid_setup first")
     return token
 
 

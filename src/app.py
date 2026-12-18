@@ -6,12 +6,12 @@ import threading
 import time
 from pathlib import Path
 
-from alder import state
-from alder.fetching import fetch_loop
-from alder.keys import handle_key
-from alder.linking import check_link
-from alder.terminal import DIM, GREEN, HIDE_CURSOR, HOME, RED, RESET, SHOW_CURSOR
-from alder.views import render
+from src import state
+from src.fetching import fetch_loop
+from src.keys import handle_key
+from src.linking import check_link
+from src.terminal import DIM, GREEN, HIDE_CURSOR, HOME, RED, RESET, SHOW_CURSOR
+from src.views import render
 
 
 def restore_terminal(old_attr, fd):
@@ -32,9 +32,9 @@ def restore_terminal(old_attr, fd):
 def watched_sources():
     """Every source .py file; any change triggers a reload.
 
-    Watches the whole alder/ package plus the dashboard.py entry point.
+    Watches the whole src/ package plus the dashboard.py entry point.
     """
-    pkg = Path(__file__).resolve().parent       # alder/
+    pkg = Path(__file__).resolve().parent       # src/
     root = pkg.parent                           # repo root
     paths = list(pkg.glob("*.py")) + [root / "dashboard.py"]
     return sorted(str(p) for p in paths)

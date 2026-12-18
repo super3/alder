@@ -4,10 +4,10 @@
 import unittest
 from unittest import mock
 
-from alder import fetching
-from alder import mercury
-from alder import plaid
-from alder import state
+from src import fetching
+from src import mercury
+from src import plaid
+from src import state
 from tests.support import SAMPLE_ACCT, FakeStop, set_state
 
 

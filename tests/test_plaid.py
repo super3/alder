@@ -13,8 +13,8 @@ import urllib.error
 from pathlib import Path
 from unittest import mock
 
-from alder import accounts
-from alder import plaid
+from src import accounts
+from src import plaid
 from tests.support import FakeResponse
 
 
@@ -248,7 +248,7 @@ class TestPlaidApi(unittest.TestCase):
         return port
 
     def test_link_access_token_cancel(self):
-        from alder import plaid_link
+        from src import plaid_link
         cancel = threading.Event()
         cancel.set()
         seen = []
@@ -263,7 +263,7 @@ class TestPlaidApi(unittest.TestCase):
         self.assertTrue(any("Link page" in m for m in seen))
 
     def test_link_access_token_timeout(self):
-        from alder import plaid_link
+        from src import plaid_link
         with mock.patch.object(plaid, "_post",
                                return_value={"link_token": "link-x"}), \
              mock.patch("webbrowser.open"):

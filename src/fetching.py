@@ -6,10 +6,10 @@ results land in state._state under state._state_lock.
 
 import time
 
-from alder import mercury
-from alder import plaid
+from src import mercury
+from src import plaid
 
-from alder.state import _state, _state_lock
+from src.state import _state, _state_lock
 
 
 def fetch_data():

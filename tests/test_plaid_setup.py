@@ -12,8 +12,8 @@ import urllib.error
 from pathlib import Path
 from unittest import mock
 
-from alder import plaid
-from alder import plaid_setup
+from src import plaid
+from src import plaid_setup
 from tests.support import FakeResponse
 
 

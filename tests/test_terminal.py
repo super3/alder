@@ -5,8 +5,8 @@ import os
 import unittest
 from unittest import mock
 
-from alder import terminal
-from alder.terminal import BG, CYAN, RESET, box, fit, highlight, screen_size, strip
+from src import terminal
+from src.terminal import BG, CYAN, RESET, box, fit, highlight, screen_size, strip
 
 
 class TestStripAndFit(unittest.TestCase):

@@ -7,10 +7,10 @@ import time
 import unittest
 from unittest import mock
 
-from alder import state
-from alder import views
-from alder.accounts import is_cash
-from alder.terminal import BOLD, BG, CYAN, DIM, RESET, strip
+from src import state
+from src import views
+from src.accounts import is_cash
+from src.terminal import BOLD, BG, CYAN, DIM, RESET, strip
 from tests.support import (SAMPLE_ACCT, SAMPLE_TXN, reset_ui, sample_data,
                            set_state)
 

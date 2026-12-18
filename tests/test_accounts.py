@@ -3,7 +3,7 @@
 
 import unittest
 
-from alder.accounts import acct_balance, acct_label, acct_tail, is_cash, is_credit
+from src.accounts import acct_balance, acct_label, acct_tail, is_cash, is_credit
 from tests.support import SAMPLE_ACCT
 
 

@@ -1,7 +1,7 @@
 """Transaction rows: category resolution, rendering, and tax matching."""
 
-from alder.formatting import age_color, date_str
-from alder.terminal import BOLD, CYAN, DIM, GREEN, GREY, RESET, YELLOW
+from src.formatting import date_str
+from src.terminal import BOLD, CYAN, DIM, GREEN, GREY, RESET, YELLOW
 
 DATE_W = 13   # 'Aug 10, 2026'
 CAT_W = 22    # category column width
@@ -28,7 +28,7 @@ def txn_line(t, desc_w=25, cat_w=CAT_W):
     amt_color = GREEN if amt >= 0 else GREY
     status = t.get("status", "?")
     status_color = GREEN if status in ("sent", "posted", "completed") else YELLOW
-    return (f"{age_color(iso)}{date_str(iso):<{DATE_W}}{RESET}"
+    return (f"{date_str(iso):<{DATE_W}}"
             f"{GREY}{desc:<{desc_w}}{RESET}"
             f"{CYAN}{cat:<{cat_w}}{RESET}"
             f"{amt_color}{amt_str:>12}{RESET}  "

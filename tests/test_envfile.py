@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from alder.envfile import read
+from src.envfile import read
 
 
 class TestEnvFile(unittest.TestCase):

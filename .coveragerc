@@ -1,0 +1,16 @@
+# Coverage configuration for the test suite.
+#
+# The app is pure standard-library Python, so there are no dependencies to
+# worry about — just measure everything that gets imported, minus the tests
+# themselves.
+[run]
+source = .
+omit =
+    tests/*
+    site/*
+    build/*
+    dist/*
+
+[report]
+# Show missing line numbers in the terminal report.
+show_missing = True
