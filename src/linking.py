@@ -7,11 +7,11 @@ cycle to leave the linking view once the flow settles.
 
 import threading
 
-from alder import plaid
-from alder import plaid_link
+from src import plaid
+from src import plaid_link
 
-from alder.fetching import fetch_data
-from alder.state import _link, _ui
+from src.fetching import fetch_data
+from src.state import _link, _ui
 
 
 def start_linking():

@@ -2,13 +2,13 @@
 
 import sys
 
-from alder.accounts import acct_balance, acct_label, acct_tail, is_cash, is_credit
-from alder.formatting import fmt_bal
-from alder.state import _link, _state, _state_lock, _ui, freshness
-from alder.terminal import (BOLD, BG, CYAN, DIM, GREEN, GREY, HIDE_CURSOR, HOME,
+from src.accounts import acct_balance, acct_label, acct_tail, is_cash, is_credit
+from src.formatting import fmt_bal
+from src.state import _link, _state, _state_lock, _ui, freshness
+from src.terminal import (BOLD, BG, CYAN, DIM, GREEN, GREY, HIDE_CURSOR, HOME,
                       MAGENTA, RED, RESET, box, fit, highlight, screen_size,
                       spread, strip)
-from alder.transactions import CAT_W, DATE_W, is_tax_related, txn_header, txn_line
+from src.transactions import CAT_W, DATE_W, is_tax_related, txn_header, txn_line
 
 
 def footer(hint, refresh=False):

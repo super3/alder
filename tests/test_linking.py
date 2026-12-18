@@ -6,13 +6,13 @@ import time
 import unittest
 from unittest import mock
 
-from alder import keys
-from alder import linking
-from alder import plaid
-from alder import plaid_link
-from alder import state
-from alder import views
-from alder.terminal import strip
+from src import keys
+from src import linking
+from src import plaid
+from src import plaid_link
+from src import state
+from src import views
+from src.terminal import strip
 from tests.support import reset_ui, sample_data, set_state
 
 

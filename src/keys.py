@@ -2,9 +2,9 @@
 
 import os
 
-from alder.accounts import is_cash, is_credit
-from alder.linking import end_linking, start_linking
-from alder.state import _state, _state_lock, _ui, cycle_page
+from src.accounts import is_cash, is_credit
+from src.linking import end_linking, start_linking
+from src.state import _state, _state_lock, _ui, cycle_page
 
 
 def handle_key(ch, fd, select):

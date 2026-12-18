@@ -8,11 +8,11 @@ import time
 import unittest
 from unittest import mock
 
-from alder import app
+from src import app
 import dashboard
-from alder import mercury
-from alder import state
-from alder import terminal
+from src import mercury
+from src import state
+from src import terminal
 from tests.support import reset_ui, sample_data, set_state
 
 

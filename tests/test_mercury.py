@@ -7,8 +7,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from alder import cache
-from alder import mercury
+from src import cache
+from src import mercury
 from tests.support import FakeResponse
 
 
@@ -29,6 +29,12 @@ class TestMercuryClient(unittest.TestCase):
 
     def test_cache_ttl_is_one_hour(self):
         self.assertEqual(mercury.CACHE_TTL, 3600)
+
+    def test_env_file_points_at_app_root(self):
+        with mock.patch.object(mercury, "app_root",
+                               return_value=Path("/tmp/fake-root")):
+            self.assertEqual(mercury._env_file(),
+                             Path("/tmp/fake-root/.env"))
 
 
 class TestMercuryHttp(unittest.TestCase):

@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
 """Tests for formatting.py: money and date rendering."""
 
-import time
 import unittest
 
-from alder import terminal
-from alder.formatting import age_color, age_secs, date_str, fmt_bal, parse_dt
+from src.formatting import date_str, fmt_bal, parse_dt
 from tests.support import datetime_year
 
 
@@ -32,27 +30,6 @@ class TestDates(unittest.TestCase):
 
     def test_date_str_invalid(self):
         self.assertEqual(date_str("nope"), "?")
-
-    def test_age_color_buckets(self):
-        now = time.time()
-        self.assertEqual(
-            age_color(time.strftime("%Y-%m-%dT%H:%M:%SZ",
-                                    time.gmtime(now - 60))),
-            terminal.GREEN)
-        self.assertEqual(
-            age_color(time.strftime("%Y-%m-%dT%H:%M:%SZ",
-                                    time.gmtime(now - 3 * 86400))),
-            terminal.YELLOW)
-        self.assertEqual(
-            age_color(time.strftime("%Y-%m-%dT%H:%M:%SZ",
-                                    time.gmtime(now - 30 * 86400))),
-            terminal.RED)
-
-    def test_age_secs_invalid_returns_none(self):
-        self.assertIsNone(age_secs("garbage"))
-
-    def test_age_color_invalid_is_grey(self):
-        self.assertEqual(age_color("garbage"), terminal.GREY)
 
 
 if __name__ == "__main__":

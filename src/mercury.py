@@ -7,9 +7,9 @@ import json
 import os
 import urllib.request
 
-from alder.cache import TTLCache
-from alder.envfile import read as read_env_file
-from alder.paths import app_root
+from src.cache import TTLCache
+from src.envfile import read as read_env_file
+from src.paths import app_root
 
 API = "https://api.mercury.com/api/v1"
 CACHE_TTL = 3600  # seconds between API refreshes (1 hour); UI redraws every 10s

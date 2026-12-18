@@ -4,7 +4,7 @@
 import time
 import unittest
 
-from alder.cache import TTLCache
+from src.cache import TTLCache
 
 
 class TestTTLCache(unittest.TestCase):

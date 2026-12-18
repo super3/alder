@@ -3,9 +3,9 @@
 
 import unittest
 
-from alder.terminal import strip
+from src.terminal import strip
 from tests.support import SAMPLE_TXN
-from alder.transactions import is_tax_related, txn_category, txn_header, txn_line
+from src.transactions import is_tax_related, txn_category, txn_header, txn_line
 
 
 class TestTaxMatching(unittest.TestCase):

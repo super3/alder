@@ -7,6 +7,7 @@ no cloud database, no server. Your data is fetched straight from the
 providers and never stored anywhere but your machine.
 
 [![Test Status](https://img.shields.io/github/actions/workflow/status/super3/alder/test.yml?branch=main&label=tests)](https://github.com/super3/alder/actions/workflows/test.yml)
+[![Coverage Status](https://coveralls.io/repos/github/super3/alder/badge.svg?branch=main)](https://coveralls.io/github/super3/alder?branch=main)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg?label=license)](LICENSE)
 
 Pure Python standard library — zero dependencies.
@@ -32,7 +33,7 @@ then connect an account either:
 - in the dashboard: press `a` (or Enter on the top-bar option) — this opens
   Plaid Link in your browser and saves the access token to `.plaid_token`
   (chmod 600, gitignored), or
-- from the CLI: `python3 -m alder.plaid_setup --link` (also `--show`, or pass a
+- from the CLI: `python3 -m src.plaid_setup --link` (also `--show`, or pass a
   public token to exchange it directly)
 
 ## Using the dashboard
@@ -56,13 +57,23 @@ python3 -m unittest discover -t . -s tests -v
 ```
 
 The suite mocks all network calls, so it runs offline. CI runs the same
-command on every push and PR via `.github/workflows/test.yml`.
+command on every push and PR via `.github/workflows/test.yml`, under
+[coverage.py](https://coverage.readthedocs.io) (`.coveragerc`), and reports
+the result to Coveralls — the suite is held at 100% statement coverage.
+
+To measure coverage locally:
+
+```sh
+python3 -m pip install coverage
+python3 -m coverage run -m unittest discover -t . -s tests
+python3 -m coverage report   # add -m for missing line numbers, or `html` for a browser report
+```
 
 ## Project structure
 
 ```
 dashboard.py      entry point (python3 dashboard.py)
-alder/
+src/
   app.py            main loop: signals, redraw cadence, hot reload
   views.py          screen construction and rendering
   keys.py           keypress handling

@@ -5,10 +5,10 @@ import time
 import unittest
 from unittest import mock
 
-from alder import keys
-from alder import state
-from alder.terminal import strip
-from alder import views
+from src import keys
+from src import state
+from src.terminal import strip
+from src import views
 from tests.support import (SAMPLE_ACCT, FakeSelect, reset_ui, sample_data,
                            set_state)
 

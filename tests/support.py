@@ -2,7 +2,7 @@
 
 import json
 
-from alder import state
+from src import state
 
 
 def reset_ui():

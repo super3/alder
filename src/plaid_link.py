@@ -10,7 +10,7 @@ import threading
 import time
 import webbrowser
 
-from alder import plaid
+from src import plaid
 
 LINK_PAGE = """<!doctype html>
 <html><head><meta charset="utf-8"><title>Plaid setup</title></head>
