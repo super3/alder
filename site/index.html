@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <link rel="icon" type="image/svg+xml" href="/alder.svg" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Alder — local-first account tracking</title>
+  <meta name="description" content="A local-first personal finance tracker that lives in your terminal. Mercury checking, Plaid credit cards, zero cloud." />
+  <style>
+    :root {
+      --bg: #0d1117;
+      --panel: #161b22;
+      --border: #30363d;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --green: #3fb950;
+      --cyan: #28c8d8;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+      line-height: 1.6;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    main { max-width: 760px; margin: 0 auto; padding: 4rem 1.5rem 2rem; width: 100%; }
+    .logo { display: flex; align-items: center; gap: .75rem; margin-bottom: 2.5rem; }
+    .logo img { width: 36px; height: 36px; }
+    .logo span { font-size: 1.4rem; font-weight: 700; letter-spacing: .02em; }
+    h1 { font-size: 1.9rem; line-height: 1.3; margin-bottom: 1rem; }
+    h1 .accent { color: var(--cyan); }
+    .sub { color: var(--muted); font-size: 1.05rem; margin-bottom: 2.5rem; max-width: 56ch; }
+    .term {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 1.25rem 1.5rem;
+      margin-bottom: 2.5rem;
+      overflow-x: auto;
+    }
+    .term .prompt { color: var(--green); }
+    .term .out { color: var(--muted); }
+    .term .val { color: var(--cyan); }
+    ul.features { list-style: none; margin-bottom: 2.5rem; }
+    ul.features li { padding: .45rem 0; border-bottom: 1px solid var(--border); }
+    ul.features li::before { content: "▸ "; color: var(--green); }
+    ul.features li span { color: var(--muted); }
+    .cta { display: flex; gap: 1rem; flex-wrap: wrap; }
+    .cta a {
+      display: inline-block;
+      padding: .6rem 1.2rem;
+      border-radius: 6px;
+      text-decoration: none;
+      font-weight: 600;
+    }
+    .cta .primary { background: var(--green); color: #0d1117; }
+    .cta .ghost { border: 1px solid var(--border); color: var(--text); }
+    footer {
+      margin-top: auto;
+      padding: 1.5rem;
+      text-align: center;
+      color: var(--muted);
+      font-size: .85rem;
+      border-top: 1px solid var(--border);
+    }
+    footer a { color: var(--cyan); text-decoration: none; }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="logo">
+      <img src="/alder.svg" alt="" />
+      <span>Alder</span>
+    </div>
+
+    <h1>Account tracking that lives <span class="accent">in your terminal</span>.</h1>
+    <p class="sub">
+      A local-first personal finance dashboard. Your bank data is fetched
+      straight from the providers and rendered in a dense ANSI dashboard —
+      no accounts, no cloud database, no server to run.
+    </p>
+
+    <div class="term">
+      <div><span class="prompt">$</span> python3 dashboard.py</div>
+      <div class="out">CASH <span class="val">$4,821.33</span>&nbsp;&nbsp;CREDIT <span class="val">$1,204.10</span>&nbsp;&nbsp;NET <span class="val">$3,617.23</span></div>
+      <div class="out">↑/↓ select&nbsp;&nbsp;↵ detail&nbsp;&nbsp;q quit</div>
+    </div>
+
+    <ul class="features">
+      <li>Checking accounts via <strong>Mercury</strong> <span>— balances, transactions, cached hourly</span></li>
+      <li>Credit cards via <strong>Plaid</strong> <span>— one-time browser link flow, token stored locally</span></li>
+      <li><strong>Local-first</strong> <span>— secrets in a gitignored .env, nothing leaves your machine</span></li>
+      <li><strong>Zero dependencies</strong> <span>— pure Python standard library</span></li>
+    </ul>
+
+    <div class="cta">
+      <a class="primary" href="https://github.com/super3/alder">View on GitHub</a>
+      <a class="ghost" href="https://github.com/super3/alder#readme">Read the docs</a>
+    </div>
+  </main>
+
+  <footer>
+    Alder — MIT licensed · <a href="https://github.com/super3/alder">github.com/super3/alder</a>
+  </footer>
+</body>
+</html>
