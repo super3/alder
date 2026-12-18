@@ -6,40 +6,27 @@ on:
   pull_request:
 
 jobs:
-  server-tests:
+  tests:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: server
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-python@v5
         with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: server/package-lock.json
-      - run: npm ci
-      # jest.config.js enforces a 100% global coverage threshold,
-      # so this fails if coverage ever drops below 100%.
-      - run: npm test
+          python-version: "3.13"
+      # The app is pure standard-library Python, so the only install is
+      # coverage itself — unittest discovery from the repo root is the whole
+      # suite. -t . puts the repo root on sys.path so tests/ can import the
+      # src package and dashboard.py.
+      - name: Install coverage
+        run: python3 -m pip install coverage
+      # .coveragerc measures everything imported except the tests themselves.
+      - name: Run tests with coverage
+        run: |
+          python3 -m coverage run -m unittest discover -t . -s tests -v
+          python3 -m coverage report
+          python3 -m coverage lcov -o coverage/lcov.info
       - name: Send coverage to Coveralls
         uses: coverallsapp/github-action@v2
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          path-to-lcov: ./server/coverage/lcov.info
-
-  frontend-build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: package-lock.json
-      - run: npm ci
-      - run: npm run lint
-      # vitest.config.ts holds the date and Plaid-mapping logic to 100%
-      # coverage, same as the server.
-      - run: npm test
-      - run: npm run build
+          path-to-lcov: ./coverage/lcov.info

@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""One-time Plaid setup: connect an account and save the access token.
+
+Usage:
+    python3 -m src.plaid_setup --link            open Plaid Link in a browser
+    python3 -m src.plaid_setup <public_token>    exchange a token you have
+    python3 -m src.plaid_setup --show            show saved token + accounts
+
+The dashboard runs the same flow in-app: press 'a' on the Accounts page.
+Requires PLAID_CLIENT_ID and PLAID_SECRET in .env (or the environment).
+The resulting access token is stored in .plaid_token (gitignored, chmod 600).
+"""
+
+import sys
+
+from src import plaid
+from src import plaid_link
+from src.accounts import acct_balance
+from src.formatting import fmt_bal
+
+# token saving lives with the Plaid client; re-exported for the CLI + tests
+save_token = plaid.save_token
+
+
+def show():
+    token = plaid.load_access_token()
+    print(f"access token: {token[:8]}\u2026 (stored in {plaid.TOKEN_FILE.name})")
+    print("connected accounts:")
+    for a in plaid.normalized_accounts():
+        # same number the dashboard shows: owed balance for cards
+        bal_s = fmt_bal(acct_balance(a))
+        print(f"  {a['name']:<32} {a['kind']:<12} {bal_s}")
+
+
+def do_link(port=8765, open_browser=True):
+    """Serve the Link page locally; block until a token is received."""
+    try:
+        plaid_link.link_access_token(port=port, open_browser=open_browser,
+                                     status=print)
+    except KeyboardInterrupt:
+        print("\naborted")
+
+
+def main(argv):
+    if not argv:
+        print(__doc__.strip())
+        return 1
+    try:
+        if argv[0] == "--link":
+            do_link()
+            show()
+        elif argv[0] == "--show":
+            show()
+        else:
+            save_token(plaid.exchange_public_token(argv[0]))
+            print("access token saved")
+            show()
+    except RuntimeError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
