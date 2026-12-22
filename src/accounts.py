@@ -23,7 +23,12 @@ def acct_balance(acct):
 
 
 def acct_label(acct):
-    """'Checking • 0000' -> 'Mercury Checking' (first word, provider prefix)."""
+    """'Checking • 0000' -> 'Mercury Checking' (first word, provider prefix).
+
+    Accounts carrying a display_name (a local Plaid rename) show it as-is.
+    """
+    if acct.get("display_name"):
+        return acct["display_name"]
     nick = (acct.get("nickname") or acct.get("name") or "ACCOUNT").strip()
     words = nick.split()
     first = words[0].capitalize() if words else "Account"

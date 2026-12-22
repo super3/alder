@@ -16,6 +16,10 @@ class TestLabels(unittest.TestCase):
     def test_acct_label_falls_back_to_name(self):
         self.assertEqual(acct_label({"name": "Savings"}), "Mercury Savings")
 
+    def test_acct_label_renames_show_verbatim(self):
+        renamed = dict(SAMPLE_ACCT, display_name="Chase Card")
+        self.assertEqual(acct_label(renamed), "Chase Card")
+
     def test_acct_tail(self):
         self.assertEqual(acct_tail(SAMPLE_ACCT), "••0000")
         self.assertEqual(acct_tail({}), "")

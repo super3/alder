@@ -8,7 +8,8 @@ Usage:
 
 The dashboard runs the same flow in-app: press 'a' on the Accounts page.
 Requires PLAID_CLIENT_ID and PLAID_SECRET in .env (or the environment).
-The resulting access token is stored in .plaid_token (gitignored, chmod 600).
+Each linked item's access token is appended to .plaid_token (a JSON list;
+gitignored, chmod 600), so linking another card never replaces an existing one.
 """
 
 import sys
@@ -23,8 +24,9 @@ save_token = plaid.save_token
 
 
 def show():
-    token = plaid.load_access_token()
-    print(f"access token: {token[:8]}\u2026 (stored in {plaid.TOKEN_FILE.name})")
+    for token in plaid.load_tokens():
+        print(f"access token: {token[:8]}\u2026 "
+              f"(stored in {plaid.TOKEN_FILE.name})")
     print("connected accounts:")
     for a in plaid.normalized_accounts():
         # same number the dashboard shows: owed balance for cards

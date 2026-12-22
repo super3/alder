@@ -50,37 +50,24 @@ class TestLinking(unittest.TestCase):
             rc.assert_called_once()
             fd.assert_called_once()
 
-    def test_enter_on_topbar_option_connects(self):
+    def test_enter_on_connect_tab_connects(self):
         with mock.patch.object(plaid_link, "link_access_token",
                                return_value="access-new") as m, \
              mock.patch.object(plaid, "reset_cache"), \
              mock.patch.object(linking, "fetch_data"):
-            state._ui["sel"] = -1
+            state._ui["page"] = "connect"
             self.press("\r", [], readable=False)
             self.assertEqual(state._ui["view"], "linking")
             self.assertTrue(self.wait_flag("done"))
             m.assert_called_once()
 
-    def test_enter_on_topbar_option_connects_from_taxes(self):
+    def test_connect_tab_reached_with_arrows_connects(self):
         with mock.patch.object(plaid_link, "link_access_token",
                                return_value="access-new") as m, \
              mock.patch.object(plaid, "reset_cache"), \
              mock.patch.object(linking, "fetch_data"):
-            state._ui["page"] = "taxes"
-            state._ui["sel"] = -1
-            self.press("\r", [], readable=False)
-            self.assertEqual(state._ui["view"], "linking")
-            self.assertTrue(self.wait_flag("done"))
-            m.assert_called_once()
-
-    def test_enter_on_topbar_option_in_detail_connects(self):
-        with mock.patch.object(plaid_link, "link_access_token",
-                               return_value="access-new") as m, \
-             mock.patch.object(plaid, "reset_cache"), \
-             mock.patch.object(linking, "fetch_data"):
-            state._ui["view"] = "detail"
-            state._ui["sel"] = -1
-            state._ui["dsel"] = 0
+            self.press("\x1b", [b"[", b"C"])  # -> taxes
+            self.press("\x1b", [b"[", b"C"])  # -> connect tab
             self.press("\r", [], readable=False)
             self.assertEqual(state._ui["view"], "linking")
             self.assertTrue(self.wait_flag("done"))

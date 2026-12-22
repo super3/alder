@@ -32,3 +32,6 @@ coverage/
 # Secrets — never commit
 .env
 .plaid_token
+
+# Local account renames (Plaid account ids -> display names)
+.plaid_names.json

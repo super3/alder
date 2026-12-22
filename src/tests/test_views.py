@@ -10,7 +10,7 @@ from unittest import mock
 from src import state
 from src import views
 from src.accounts import is_cash
-from src.terminal import BOLD, BG, CYAN, DIM, RESET, strip
+from src.terminal import BOLD, CYAN, DIM, RESET, strip
 from src.tests.support import (SAMPLE_ACCT, SAMPLE_TXN, reset_ui, sample_data,
                            set_state)
 
@@ -40,28 +40,38 @@ class TestViews(unittest.TestCase):
         self.assertIn("Mercury Checking", text)
         self.assertIn("$9,752.81", text)
 
-    def test_list_view_offers_topbar_connect(self):
+    def test_list_view_shows_connect_tab(self):
         set_state(data=sample_data(), fetched_at=time.time())
         lines = views.build_screen()
         self.assert_rows_fit(lines)
         text = "\n".join(strip(l) for l in lines)
-        self.assertIn("[+ Connect]", text)
+        self.assertIn("Connect", text)
 
-    def test_taxes_view_offers_topbar_connect(self):
+    def test_taxes_view_shows_connect_tab(self):
         set_state(data=sample_data(), fetched_at=time.time())
         state._ui["page"] = "taxes"
         lines = views.build_screen()
         self.assert_rows_fit(lines)
         text = "\n".join(strip(l) for l in lines)
-        self.assertIn("[+ Connect]", text)
+        self.assertIn("Connect", text)
 
-    def test_detail_view_offers_topbar_connect(self):
+    def test_detail_view_shows_connect_tab(self):
         set_state(data=sample_data(), fetched_at=time.time())
         state._ui["view"] = "detail"
         lines = views.build_screen()
         self.assert_rows_fit(lines)
         text = "\n".join(strip(l) for l in lines)
-        self.assertIn("[+ Connect]", text)
+        self.assertIn("Connect", text)
+
+    def test_connect_view_renders_prompt(self):
+        set_state(data=sample_data(), fetched_at=time.time())
+        state._ui["page"] = "connect"
+        lines = views.build_screen()
+        self.assert_rows_fit(lines)
+        text = "\n".join(strip(l) for l in lines)
+        self.assertIn("CONNECT ACCOUNT", text)
+        self.assertIn("Plaid Link", text)
+        self.assertIn("[Connect]", text)  # the tab is the active one
 
     def test_detail_view_shows_transactions(self):
         set_state(data=sample_data(), fetched_at=time.time())
@@ -279,12 +289,15 @@ class TestTopBarStates(unittest.TestCase):
         bar = views.top_bar(100, sample_data(), None, page="finance")
         raw = "".join(bar)
         plain = "".join(strip(l) for l in bar)
-        # selected tab gets brackets, the other stays bare
+        # selected tab gets brackets, the others stay bare
         self.assertIn("[Accounts]", plain)
         self.assertIn("Taxes", plain)
+        self.assertIn("Connect", plain)
         self.assertNotIn("[Taxes]", plain)
+        self.assertNotIn("[Connect]", plain)
         self.assertIn(f"{CYAN}{BOLD}[Accounts]", raw)
         self.assertIn(f"{DIM}Taxes{RESET}", raw)
+        self.assertIn(f"{DIM}Connect{RESET}", raw)
         for l in bar:
             self.assertEqual(len(strip(l)), 100)
         # flipping the page flips the highlight
@@ -296,6 +309,10 @@ class TestTopBarStates(unittest.TestCase):
                          "".join(strip(l) for l in
                                  views.top_bar(100, sample_data(), None,
                                                page="taxes")))
+        # the connect tab highlights when its page is active
+        raw3 = "".join(views.top_bar(100, sample_data(), None,
+                                     page="connect"))
+        self.assertIn(f"{CYAN}{BOLD}[Connect]", raw3)
 
     def test_top_bar_title_matches_outline_color(self):
         bar = views.top_bar(100, sample_data(), None)
@@ -324,33 +341,7 @@ class TestTopBarStates(unittest.TestCase):
         self.assertNotIn("CASH", text)
         self.assertNotIn("accounts", text)
 
-    def test_connect_option_rendered_at_far_right(self):
-        bar = views.top_bar(100, sample_data(), None,
-                                page="finance", connect=True)
-        plain = "".join(strip(l) for l in bar)
-        raw = "".join(bar)
-        self.assertIn("[+ Connect]", plain)
-        # the option sits after the status readout, at the far right
-        self.assertLess(plain.index("all ok"), plain.index("[+ Connect]"))
-        self.assertIn(f"{CYAN}[+ Connect]{RESET}", raw)
-        for l in bar:
-            self.assertEqual(len(strip(l)), 100)
 
-    def test_connect_option_highlighted_when_selected(self):
-        state._ui["sel"] = -1
-        try:
-            bar = views.top_bar(100, sample_data(), None,
-                                    page="finance", connect=True)
-            self.assertIn(f"{BG}{BOLD}{CYAN}"
-                          f"[+ Connect]", "".join(bar))
-        finally:
-            state._ui["sel"] = 0
-
-    def test_connect_option_omitted_by_default(self):
-        plain = "".join(strip(l) for l in
-                        views.top_bar(100, sample_data(), None,
-                                          page="finance"))
-        self.assertNotIn("[+ Connect]", plain)
 
 
 class TestRender(unittest.TestCase):

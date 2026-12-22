@@ -5,8 +5,8 @@ import sys
 from src.accounts import acct_balance, acct_label, acct_tail, is_cash, is_credit
 from src.formatting import fmt_bal
 from src.state import _link, _state, _state_lock, _ui, freshness
-from src.terminal import (BOLD, BG, CYAN, DIM, GREEN, GREY, HIDE_CURSOR, HOME,
-                      MAGENTA, RED, RESET, box, fit, highlight, screen_size,
+from src.terminal import (BOLD, CYAN, DIM, GREEN, GREY, HIDE_CURSOR, HOME,
+                      MAGENTA, RED, RESET, box, highlight, screen_size,
                       spread, strip)
 from src.transactions import CAT_W, DATE_W, is_tax_related, txn_header, txn_line
 
@@ -19,14 +19,15 @@ def footer(hint, refresh=False):
     return f"{DIM}{text}{RESET}"
 
 
-def top_bar(W, data, error, page=None, connect=False):
+def top_bar(W, data, error, page=None):
     data = data or []
     left = f"{CYAN}FINANCE{RESET}"
     if page is not None:
-        # tabs: active one bright, the other dim
+        # tabs: active one bright, the others dim
         tabs = "  ".join(
             f"{CYAN}{BOLD}[{lbl}]{RESET}" if p == page else f"{DIM}{lbl}{RESET}"
-            for p, lbl in (("finance", "Accounts"), ("taxes", "Taxes")))
+            for p, lbl in (("finance", "Accounts"), ("taxes", "Taxes"),
+                           ("connect", "Connect")))
         left = f"{left}  {tabs}"
     if error and error != "loading\u2026":
         right = f"{RED}♦ ERROR{RESET}"
@@ -36,14 +37,6 @@ def top_bar(W, data, error, page=None, connect=False):
         right = f"{GREEN}● all ok{RESET}"
     else:
         right = f"{DIM}○ no data{RESET}"
-    if connect:
-        # selectable option at the far right; up-arrow from the first
-        # account lands here (sel == -1) and enter activates it
-        if _ui["sel"] == -1:
-            conn = f"{BG}{BOLD}{CYAN}[+ Connect]{RESET}"
-        else:
-            conn = f"{CYAN}[+ Connect]{RESET}"
-        right = f"{right}  {conn}"
     top_line = left
     inner = W - 4
     avail = max(inner - len(strip(right)) - 1, 0)
@@ -111,6 +104,19 @@ def taxes_section(W, data):
     return box(title, CYAN, body, W)
 
 
+def connect_view(W, data):
+    """CONNECT tab: the Plaid Link prompt — ⏎ (or a) starts the flow."""
+    body = ["",
+            f"  {DIM}Connect a credit-card account via Plaid Link.{RESET}",
+            "",
+            f"  {CYAN}{BOLD}⏎{RESET} or {CYAN}{BOLD}a{RESET}   open the Link window",
+            f"  {DIM}the access token stays on this machine (.plaid_token){RESET}",
+            ""]
+    return (top_bar(W, data, None, _ui["page"]) + [""]
+            + box("CONNECT ACCOUNT", CYAN, body, W)
+            + ["", footer("⏎ connect  ←/→ tabs")])
+
+
 def linking_view(W, data):
     """Plaid Link in progress: status, or the error with a way back."""
     if _link["error"]:
@@ -128,7 +134,7 @@ def linking_view(W, data):
 
 
 def list_view(W, cash, credit):
-    return (top_bar(W, cash, None, _ui["page"], connect=True) + [""]
+    return (top_bar(W, cash, None, _ui["page"]) + [""]
             + account_section(W, cash, "CASH")
             + [""]
             + account_section(W, credit, "CREDIT CARDS", base=len(cash),
@@ -137,17 +143,14 @@ def list_view(W, cash, credit):
 
 
 def taxes_view(W, cash, data):
-    return (top_bar(W, cash, None, _ui["page"], connect=True) + [""]
+    return (top_bar(W, cash, None, _ui["page"]) + [""]
             + taxes_section(W, data)
             + ["", footer("←/→ tabs", refresh=True)])
 
 
 def detail_view(W, H, data):
     """Transactions for the selected account, scrollable."""
-    # while the top-bar option is focused (sel == -1), keep showing the
-    # account that was open before it (remembered in _ui["dsel"])
-    idx = _ui["sel"] if _ui["sel"] >= 0 else _ui.get("dsel", 0)
-    sel = min(max(idx, 0), max(len(data) - 1, 0))
+    sel = min(max(_ui["sel"], 0), max(len(data) - 1, 0))
     acct, txns = data[sel]
     # rows for txns: screen - topbar(3) - blanks(2) - box borders(2)
     #               - summary(1) - header(1) - legend(1)
@@ -172,7 +175,7 @@ def detail_view(W, H, data):
         body.append(f"{DIM}no transactions{RESET}")
     tail = acct_tail(acct)
     title = f"ACCOUNT · {acct_label(acct)}" + (f" {tail}" if tail else "") + " · TRANSACTIONS"
-    return (top_bar(W, data, None, _ui["page"], connect=True) + [""]
+    return (top_bar(W, data, None, _ui["page"]) + [""]
             + box(title, MAGENTA, body, W)
             + ["", footer("↑/↓ scroll  esc/← back", refresh=True)])
 
@@ -198,6 +201,8 @@ def build_screen():
     _ui["sel"] = min(_ui["sel"], max(len(cash) + len(credit) - 1, 0))
     if _ui["view"] == "linking":
         return linking_view(W, data)  # the flow wins over any page
+    if _ui["page"] == "connect":
+        return connect_view(W, data)
     if _ui["page"] == "taxes":
         return taxes_view(W, cash, data)
     if _ui["view"] == "detail" and (cash or credit):

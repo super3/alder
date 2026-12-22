@@ -4,7 +4,8 @@ Config (environment or .env):
     PLAID_CLIENT_ID   from the Plaid Dashboard
     PLAID_SECRET      sandbox / development / production secret
     PLAID_ENV         sandbox | development | production (default: sandbox)
-    PLAID_ACCESS_TOKEN optional; otherwise read from .plaid_token
+    PLAID_ACCESS_TOKEN optional (single token); otherwise every token
+                       in .plaid_token is used — one per linked item
                        (created by src.plaid_setup)
 
 Account and transaction data is normalized into the same shape
@@ -35,6 +36,7 @@ TXN_DAYS = 90             # transaction window pulled from Plaid
 TXN_PAGE_CAP = 100        # /transactions/get silently caps results at this
 TOKEN_FILE = app_root() / ".plaid_token"
 ENV_FILE = app_root() / ".env"
+NAMES_FILE = app_root() / ".plaid_names.json"
 
 _cache = TTLCache(CACHE_TTL)
 
@@ -57,21 +59,47 @@ def config():
     return client_id, secret, ENVS[env]
 
 
-def load_access_token():
-    token = os.environ.get("PLAID_ACCESS_TOKEN") or ""
-    if not token and TOKEN_FILE.exists():
-        token = TOKEN_FILE.read_text().strip()
-    if not token:
+def _saved_tokens():
+    """Tokens currently in .plaid_token, as a list.
+
+    The file holds the JSON list written by save_token(); a bare token
+    string is the legacy single-token format and is accepted as-is.
+    """
+    if not TOKEN_FILE.exists():
+        return []
+    raw = TOKEN_FILE.read_text().strip()
+    if not raw:
+        return []
+    if raw.startswith("["):
+        try:
+            return [t for t in json.loads(raw)
+                    if isinstance(t, str) and t.strip()]
+        except ValueError:
+            return []
+    return [raw]
+
+
+def load_tokens():
+    """Every access token to query: env override, else all saved tokens.
+
+    Each Plaid Link connection is its own item with its own access
+    token, so several cards can be linked side by side.
+    """
+    env = os.environ.get("PLAID_ACCESS_TOKEN") or ""
+    if env:
+        return [env]
+    tokens = _saved_tokens()
+    if not tokens:
         raise RuntimeError(
             "no Plaid access token — run python3 -m src.plaid_setup first")
-    return token
+    return tokens
 
 
 def configured():
     """True when Plaid is ready to use (keys + access token present)."""
     try:
         config()
-        load_access_token()
+        load_tokens()
         return True
     except RuntimeError:
         return False
@@ -111,9 +139,35 @@ def exchange_public_token(public_token):
 
 
 def save_token(token):
-    """Persist an access token with owner-only permissions."""
-    TOKEN_FILE.write_text(token)
+    """Add an access token to .plaid_token, keeping every linked item.
+
+    Each Link connection is its own item with its own access token, so
+    linking another card appends instead of replacing. A legacy file
+    holding a bare token is migrated into the JSON list.
+    """
+    tokens = _saved_tokens()
+    if token and token not in tokens:
+        tokens.append(token)
+    TOKEN_FILE.write_text(json.dumps(tokens))
     os.chmod(TOKEN_FILE, 0o600)
+
+
+def load_names():
+    """Local display-name overrides: account_id -> name.
+
+    Plaid account names come from the institution and can't be changed
+    there, so renames live in a local JSON file keyed by account id.
+    """
+    if not NAMES_FILE.exists():
+        return {}
+    try:
+        data = json.loads(NAMES_FILE.read_text())
+    except ValueError:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: v for k, v in data.items()
+            if isinstance(v, str) and v.strip()}
 
 
 def reset_cache():
@@ -121,12 +175,16 @@ def reset_cache():
     _cache.clear()
 
 
-def accounts():
-    """Raw Plaid accounts, cached for CACHE_TTL seconds."""
+def _accounts_for(token):
+    """Raw accounts for one linked item, cached for CACHE_TTL seconds."""
     return _cache.get_or_fetch(
-        "plaid:accounts",
-        lambda: _post("/accounts/get",
-                      {"access_token": load_access_token()})["accounts"])
+        f"plaid:accounts:{token}",
+        lambda: _post("/accounts/get", {"access_token": token})["accounts"])
+
+
+def accounts():
+    """Raw Plaid accounts across every linked item."""
+    return [a for token in load_tokens() for a in _accounts_for(token)]
 
 
 def transactions():
@@ -139,14 +197,25 @@ def transactions():
 
 
 def _fetch_all_transactions(start, end):
-    """Every transaction in [start, end].
+    """Every transaction in [start, end] across every linked item."""
+    seen, out = set(), []
+    for token in load_tokens():
+        for t in _fetch_token_transactions(token, start, end):
+            tid = t.get("transaction_id")
+            if tid in seen:
+                continue
+            seen.add(tid)
+            out.append(t)
+    return out
+
+
+def _fetch_token_transactions(token, start, end):
+    """One item's transactions in [start, end], fully paginated.
 
     /transactions/get silently returns only the ~100 most recent results
     (count/offset are documented but rejected by the live API), so any
     range that hits the cap is split in half and fetched recursively.
     """
-    token = load_access_token()
-
     def fetch(lo, hi):
         data = _post("/transactions/get", {
             "access_token": token,
@@ -176,9 +245,8 @@ def _fetch_all_transactions(start, end):
     return out
 
 
-def _fetch_institution():
-    item = _post("/item/get",
-                 {"access_token": load_access_token()}).get("item") or {}
+def _fetch_institution(token):
+    item = _post("/item/get", {"access_token": token}).get("item") or {}
     if not item.get("institution_id"):
         return ""
     data = _post("/institutions/get_by_id",
@@ -187,42 +255,51 @@ def _fetch_institution():
     return (data.get("institution") or {}).get("name") or ""
 
 
-def institution_name():
-    """Linked institution's display name (e.g. 'Chase'); '' when unknown."""
+def institution_name(token):
+    """A linked item's institution display name (e.g. 'Chase'); ''."""
+    key = f"plaid:institution:{token}"
     try:
-        return _cache.get_or_fetch("plaid:institution", _fetch_institution)
+        return _cache.get_or_fetch(key, lambda: _fetch_institution(token))
     except RuntimeError:
         # cache the fallback so a failing lookup isn't retried every cycle
-        _cache["plaid:institution"] = (time.time(), "")
+        _cache[key] = (time.time(), "")
         return ""
 
 
 def normalized_accounts():
     """Plaid accounts in the shape the dashboard expects."""
-    provider = institution_name() or "Plaid"
+    names = load_names()
     out = []
-    for a in accounts():
-        bal = a.get("balances") or {}
-        name = a.get("name") or ""
-        # sandbox data is prefixed "Plaid " — strip it for nicer labels
-        nick = name[len("Plaid "):] if name.startswith("Plaid ") else name
-        available = bal.get("available")
-        current = bal.get("current")
-        limit = bal.get("limit")
-        if available is None and limit is not None and current is not None:
-            # cards sometimes report no available figure: derive it
-            available = limit - current
-        out.append({
-            "id": a.get("account_id"),
-            "provider": provider,
-            "name": f"{nick} ••{a.get('mask', '')}",
-            "nickname": nick,
-            "kind": a.get("type") or "",          # "credit" -> CREDIT section
-            "type": a.get("subtype") or a.get("type") or "",
-            "availableBalance": available,
-            "currentBalance": current,
-            "creditLimit": limit,
-        })
+    for token in load_tokens():
+        provider = institution_name(token) or "Plaid"
+        for a in _accounts_for(token):
+            bal = a.get("balances") or {}
+            name = a.get("name") or ""
+            # sandbox data is prefixed "Plaid " — strip it for nicer labels
+            nick = name[len("Plaid "):] if name.startswith("Plaid ") else name
+            rename = names.get(a.get("account_id"))
+            if rename:
+                nick = rename
+            available = bal.get("available")
+            current = bal.get("current")
+            limit = bal.get("limit")
+            if available is None and limit is not None \
+                    and current is not None:
+                # cards sometimes report no available figure: derive it
+                available = limit - current
+            out.append({
+                "id": a.get("account_id"),
+                "provider": provider,
+                "name": f"{nick} ••{a.get('mask', '')}",
+                "nickname": nick,
+                # local renames render verbatim (see accounts.acct_label)
+                "display_name": rename or "",
+                "kind": a.get("type") or "",      # "credit" -> CREDIT section
+                "type": a.get("subtype") or a.get("type") or "",
+                "availableBalance": available,
+                "currentBalance": current,
+                "creditLimit": limit,
+            })
     return out
 
 

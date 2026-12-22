@@ -23,9 +23,11 @@ class TestPlaidConfig(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.env_file = Path(self.tmp.name) / ".env"
         self.token_file = Path(self.tmp.name) / ".plaid_token"
+        self.names_file = Path(self.tmp.name) / ".plaid_names.json"
         self.stack = contextlib.ExitStack()
         self.stack.enter_context(mock.patch.object(plaid, "ENV_FILE", self.env_file))
         self.stack.enter_context(mock.patch.object(plaid, "TOKEN_FILE", self.token_file))
+        self.stack.enter_context(mock.patch.object(plaid, "NAMES_FILE", self.names_file))
         self.stack.enter_context(mock.patch.dict(os.environ, {}, clear=True))
 
     def tearDown(self):
@@ -56,17 +58,66 @@ class TestPlaidConfig(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             plaid.config()
 
-    def test_access_token_from_env(self):
+    def test_tokens_from_env(self):
         os.environ["PLAID_ACCESS_TOKEN"] = "access-env"
-        self.assertEqual(plaid.load_access_token(), "access-env")
+        self.assertEqual(plaid.load_tokens(), ["access-env"])
 
-    def test_access_token_from_file(self):
+    def test_tokens_env_wins_over_file(self):
+        self.token_file.write_text('["access-file"]')
+        os.environ["PLAID_ACCESS_TOKEN"] = "access-env"
+        self.assertEqual(plaid.load_tokens(), ["access-env"])
+
+    def test_tokens_legacy_single_file(self):
         self.token_file.write_text("access-file\n")
-        self.assertEqual(plaid.load_access_token(), "access-file")
+        self.assertEqual(plaid.load_tokens(), ["access-file"])
 
-    def test_access_token_missing_raises(self):
+    def test_tokens_json_list_file(self):
+        self.token_file.write_text('["access-a", "access-b"]')
+        self.assertEqual(plaid.load_tokens(), ["access-a", "access-b"])
+
+    def test_tokens_missing_raises(self):
         with self.assertRaises(RuntimeError):
-            plaid.load_access_token()
+            plaid.load_tokens()
+        self.token_file.write_text("")
+        with self.assertRaises(RuntimeError):
+            plaid.load_tokens()
+
+    def test_tokens_corrupt_json_raises(self):
+        self.token_file.write_text("[not json")
+        with self.assertRaises(RuntimeError):
+            plaid.load_tokens()
+
+    def test_save_token_appends_without_replacing(self):
+        # the bug this prevents: linking a second card used to overwrite
+        # the first item's token, dropping its accounts from the dashboard
+        plaid.save_token("access-a")
+        plaid.save_token("access-b")
+        self.assertEqual(json.loads(self.token_file.read_text()),
+                         ["access-a", "access-b"])
+        self.assertEqual(plaid.load_tokens(), ["access-a", "access-b"])
+
+    def test_save_token_dedupes(self):
+        plaid.save_token("access-a")
+        plaid.save_token("access-a")
+        self.assertEqual(plaid.load_tokens(), ["access-a"])
+
+    def test_save_token_migrates_legacy_file(self):
+        self.token_file.write_text("access-old\n")
+        plaid.save_token("access-new")
+        self.assertEqual(plaid.load_tokens(), ["access-old", "access-new"])
+
+    def test_names_missing_file_empty(self):
+        self.assertEqual(plaid.load_names(), {})
+
+    def test_names_corrupt_or_wrong_shape_empty(self):
+        self.names_file.write_text("{oops")
+        self.assertEqual(plaid.load_names(), {})
+        self.names_file.write_text('["Amex Card"]')
+        self.assertEqual(plaid.load_names(), {})
+
+    def test_names_filters_blank_and_non_string_values(self):
+        self.names_file.write_text('{"a": "Amex Card", "b": 5, "c": " "}')
+        self.assertEqual(plaid.load_names(), {"a": "Amex Card"})
 
     def test_configured(self):
         self.assertFalse(plaid.configured())
@@ -214,7 +265,18 @@ class TestPlaidApi(unittest.TestCase):
                 return {"item": {"institution_id": "ins_1"}}
             return {"institution": {"name": "Chase"}}
         with mock.patch.object(plaid, "_post", side_effect=fake_post):
-            self.assertEqual(plaid.institution_name(), "Chase")
+            self.assertEqual(plaid.institution_name("access-x"), "Chase")
+
+    def test_institution_name_is_per_token(self):
+        names = {"access-chase": "Chase", "access-amex": "Amex"}
+
+        def fake_post(path, payload):
+            if path == "/item/get":
+                return {"item": {"institution_id": payload["access_token"]}}
+            return {"institution": {"name": names[payload["institution_id"]]}}
+        with mock.patch.object(plaid, "_post", side_effect=fake_post):
+            self.assertEqual(plaid.institution_name("access-chase"), "Chase")
+            self.assertEqual(plaid.institution_name("access-amex"), "Amex")
 
     def test_institution_name_failure_cached_empty(self):
         calls = []
@@ -223,13 +285,13 @@ class TestPlaidApi(unittest.TestCase):
             calls.append(path)
             raise RuntimeError("boom")
         with mock.patch.object(plaid, "_post", side_effect=fake_post):
-            self.assertEqual(plaid.institution_name(), "")
-            self.assertEqual(plaid.institution_name(), "")
+            self.assertEqual(plaid.institution_name("access-x"), "")
+            self.assertEqual(plaid.institution_name("access-x"), "")
         self.assertEqual(calls, ["/item/get"])  # failure cached for the TTL
 
     def test_institution_name_no_institution_id(self):
         with mock.patch.object(plaid, "_post", return_value={}):
-            self.assertEqual(plaid.institution_name(), "")
+            self.assertEqual(plaid.institution_name("access-x"), "")
 
     def test_institution_name_missing_name(self):
         def fake_post(path, payload):
@@ -237,7 +299,41 @@ class TestPlaidApi(unittest.TestCase):
                 return {"item": {"institution_id": "ins_1"}}
             return {"institution": {}}
         with mock.patch.object(plaid, "_post", side_effect=fake_post):
-            self.assertEqual(plaid.institution_name(), "")
+            self.assertEqual(plaid.institution_name("access-x"), "")
+
+    def file_tokens_env(self):
+        """Env without PLAID_ACCESS_TOKEN so the token file is used."""
+        return mock.patch.dict(
+            os.environ,
+            {k: v for k, v in os.environ.items()
+             if k != "PLAID_ACCESS_TOKEN"},
+            clear=True)
+
+    def test_accounts_merge_every_token(self):
+        self.token_file.write_text('["access-1", "access-2"]')
+
+        def fake_post(path, payload):
+            return {"accounts": [{"account_id": payload["access_token"]}]}
+        with self.file_tokens_env(), \
+             mock.patch.object(plaid, "_post", side_effect=fake_post):
+            accts = plaid.accounts()
+        self.assertEqual([a["account_id"] for a in accts],
+                         ["access-1", "access-2"])
+
+    def test_transactions_merge_and_dedupe_every_token(self):
+        self.token_file.write_text('["access-1", "access-2"]')
+
+        def fake_post(path, payload):
+            # both items report the same transaction id: kept only once
+            return {"transactions": [
+                        {"transaction_id": "shared"},
+                        {"transaction_id": f"only-{payload['access_token'][-1]}"}],
+                "total_transactions": 2}
+        with self.file_tokens_env(), \
+             mock.patch.object(plaid, "_post", side_effect=fake_post):
+            txns = plaid.transactions()
+        self.assertEqual(sorted(t["transaction_id"] for t in txns),
+                         ["only-1", "only-2", "shared"])
 
     def free_port(self):
         import socket
@@ -289,6 +385,17 @@ class TestPlaidNormalization(unittest.TestCase):
         patcher = mock.patch.object(plaid, "institution_name", return_value="")
         patcher.start()
         self.addCleanup(patcher.stop)
+        # a synthetic token in the env: never read the developer's real file
+        env = mock.patch.dict(os.environ, {"PLAID_ACCESS_TOKEN": "access-t"})
+        env.start()
+        self.addCleanup(env.stop)
+        # renames likewise come from a temp file, never the real one
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        names = mock.patch.object(plaid, "NAMES_FILE",
+                                  Path(tmp.name) / ".plaid_names.json")
+        names.start()
+        self.addCleanup(names.stop)
     PLAID_TXN = {
         "transaction_id": "t1", "account_id": "a1", "amount": 50.0,
         "date": "2026-09-01", "name": "Uber", "merchant_name": "Uber HQ",
@@ -296,11 +403,12 @@ class TestPlaidNormalization(unittest.TestCase):
     }
 
     def test_normalized_accounts(self):
-        with mock.patch.object(plaid, "accounts",
+        with mock.patch.object(plaid, "_accounts_for",
                                return_value=[self.PLAID_ACCT]):
             a = plaid.normalized_accounts()[0]
         self.assertEqual(a["provider"], "Plaid")
         self.assertEqual(a["nickname"], "Credit Card")  # "Plaid " stripped
+        self.assertEqual(a["display_name"], "")  # no local rename
         self.assertEqual(a["name"], "Credit Card ••1234")
         self.assertEqual(a["kind"], "credit")
         self.assertEqual(a["availableBalance"], 3800.0)
@@ -312,25 +420,35 @@ class TestPlaidNormalization(unittest.TestCase):
         acct = dict(self.PLAID_ACCT,
                     balances={"available": None, "current": 410.0,
                               "limit": 2000.0})
-        with mock.patch.object(plaid, "accounts", return_value=[acct]):
+        with mock.patch.object(plaid, "_accounts_for", return_value=[acct]):
             a = plaid.normalized_accounts()[0]
         self.assertEqual(a["availableBalance"], 1590.0)  # 2000 - 410
         self.assertEqual(a["currentBalance"], 410.0)
 
     def test_normalized_accounts_keeps_non_plaid_names(self):
         acct = dict(self.PLAID_ACCT, name="Chase Sapphire")
-        with mock.patch.object(plaid, "accounts", return_value=[acct]):
+        with mock.patch.object(plaid, "_accounts_for", return_value=[acct]):
             a = plaid.normalized_accounts()[0]
         self.assertEqual(a["nickname"], "Chase Sapphire")
 
     def test_normalized_accounts_use_institution_name(self):
         with mock.patch.object(plaid, "institution_name",
                                return_value="Chase"), \
-             mock.patch.object(plaid, "accounts",
+             mock.patch.object(plaid, "_accounts_for",
                                return_value=[self.PLAID_ACCT]):
             a = plaid.normalized_accounts()[0]
         self.assertEqual(a["provider"], "Chase")
         self.assertEqual(accounts.acct_label(a), "Chase Credit")
+
+    def test_normalized_accounts_apply_local_rename(self):
+        plaid.NAMES_FILE.write_text('{"a1": "Amex Card"}')
+        with mock.patch.object(plaid, "_accounts_for",
+                               return_value=[self.PLAID_ACCT]):
+            a = plaid.normalized_accounts()[0]
+        self.assertEqual(a["nickname"], "Amex Card")
+        self.assertEqual(a["display_name"], "Amex Card")
+        self.assertEqual(a["name"], "Amex Card ••1234")
+        self.assertEqual(accounts.acct_label(a), "Amex Card")
 
     def test_transactions_flip_sign_sort_and_filter(self):
         old = dict(self.PLAID_TXN, transaction_id="old", date="2026-08-01",

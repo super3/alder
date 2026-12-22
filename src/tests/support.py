@@ -10,7 +10,6 @@ def reset_ui():
     state._ui["view"] = "list"
     state._ui["offset"] = 0
     state._ui["page"] = "finance"
-    state._ui["dsel"] = 0
     state._link.update(status="", error=None, done=False,
                        cancelled=False, cancel=None)
 

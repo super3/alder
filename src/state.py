@@ -8,9 +8,8 @@ _state_lock and read by the renderer.
 import threading
 import time
 
-_ui = {"sel": 0, "view": "list", "offset": 0, "page": "finance",
-       "dsel": 0}  # account open in detail view; survives top-bar focus
-_PAGES = ["finance", "taxes"]
+_ui = {"sel": 0, "view": "list", "offset": 0, "page": "finance"}
+_PAGES = ["finance", "taxes", "connect"]
 # in-app Plaid Link progress (written by the worker thread, read by the UI)
 _link = {"status": "", "error": None, "done": False,
          "cancelled": False, "cancel": None}
@@ -20,7 +19,7 @@ _state_lock = threading.Lock()
 
 
 def cycle_page(delta):
-    """←/→ move between top-level pages (finance monitor <-> taxes)."""
+    """←/→ move between top-level pages (Accounts <-> Taxes <-> Connect)."""
     _ui["page"] = _PAGES[(_PAGES.index(_ui["page"]) + delta) % len(_PAGES)]
     _ui["view"] = "list"
     _ui["offset"] = 0

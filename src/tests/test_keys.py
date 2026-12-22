@@ -39,14 +39,25 @@ class TestKeys(unittest.TestCase):
         # the Taxes tab is now the selected one in the top bar
         self.assertIn("[Taxes]", text)
 
-    def test_right_wraps_back_to_finance(self):
+    def test_right_cycles_to_connect_and_wraps(self):
         self.press("\x1b", [b"[", b"C"])  # -> taxes
-        self.press("\x1b", [b"[", b"C"])  # -> finance
+        self.assertEqual(state._ui["page"], "taxes")
+        self.press("\x1b", [b"[", b"C"])  # -> connect tab
+        self.assertEqual(state._ui["page"], "connect")
+        text = "\n".join(strip(l) for l in views.build_screen())
+        self.assertIn("[Connect]", text)
+        self.assertIn("CONNECT ACCOUNT", text)
+        self.press("\x1b", [b"[", b"C"])  # -> wraps back to finance
         self.assertEqual(state._ui["page"], "finance")
 
-    def test_left_from_finance_goes_to_taxes(self):
-        self.press("\x1b", [b"[", b"D"])
+    def test_left_from_connect_goes_to_taxes(self):
+        state._ui["page"] = "connect"
+        self.press("\x1b", [b"[", b"D"])  # left
         self.assertEqual(state._ui["page"], "taxes")
+
+    def test_left_wraps_from_finance_to_connect(self):
+        self.press("\x1b", [b"[", b"D"])  # left at the first tab: wraps
+        self.assertEqual(state._ui["page"], "connect")
 
     def test_right_in_detail_does_nothing(self):
         self.press("\r", [], readable=False)  # open detail
@@ -72,37 +83,8 @@ class TestKeys(unittest.TestCase):
         self.assertEqual(state._ui["sel"], 1)
         self.press("\x1b", [b"[", b"A"])  # up
         self.assertEqual(state._ui["sel"], 0)
-        self.press("\x1b", [b"[", b"A"])  # up at top: the top-bar option
-        self.assertEqual(state._ui["sel"], -1)
-        self.press("\x1b", [b"[", b"A"])  # up again: stays on the option
-        self.assertEqual(state._ui["sel"], -1)
-
-    def test_up_to_topbar_on_taxes_page_too(self):
-        state._ui["page"] = "taxes"
-        self.press("\x1b", [b"[", b"A"])  # the option lives on both pages
-        self.assertEqual(state._ui["sel"], -1)
-        self.press("\x1b", [b"[", b"B"])  # down: back into the page
+        self.press("\x1b", [b"[", b"A"])  # up at top: stays put
         self.assertEqual(state._ui["sel"], 0)
-
-    def test_down_from_topbar_returns_to_list(self):
-        state._ui["sel"] = -1
-        self.press("\x1b", [b"[", b"B"])
-        self.assertEqual(state._ui["sel"], 0)
-
-    def test_esc_leaves_topbar_option(self):
-        state._ui["sel"] = -1
-        self.press("\x1b", [], readable=False)
-        self.assertEqual(state._ui["sel"], 0)
-
-    def test_left_right_leave_topbar_without_page_change(self):
-        state._ui["sel"] = -1
-        self.press("\x1b", [b"[", b"C"])  # right
-        self.assertEqual(state._ui["sel"], 0)
-        self.assertEqual(state._ui["page"], "finance")
-        state._ui["sel"] = -1
-        self.press("\x1b", [b"[", b"D"])  # left
-        self.assertEqual(state._ui["sel"], 0)
-        self.assertEqual(state._ui["page"], "finance")
 
     def test_down_clamps_at_navigable_count(self):
         loan = dict(SAMPLE_ACCT, id="loan-1", nickname="Student Loan",
@@ -124,20 +106,25 @@ class TestKeys(unittest.TestCase):
         self.press("\x1b", [b"[", b"B"])  # down: scroll
         self.assertEqual(state._ui["offset"], 3)
 
-    def test_detail_up_at_top_reaches_option(self):
+    def test_detail_up_at_top_stays(self):
         two = sample_data() + [(dict(SAMPLE_ACCT, id="cc-1",
                                      nickname="Card 1111", kind="credit",
                                      currentBalance=-5.0), [])]
         set_state(data=two, fetched_at=time.time())
         state._ui["view"] = "detail"
         state._ui["sel"] = 1
-        self.press("\x1b", [b"[", b"A"])  # up at offset 0: top-bar option
-        self.assertEqual(state._ui["sel"], -1)
-        self.assertEqual(state._ui["dsel"], 1)
-        self.press("\x1b", [b"[", b"A"])  # up again: stays on the option
-        self.assertEqual(state._ui["sel"], -1)
-        self.press("\x1b", [b"[", b"B"])  # down: back to the account
+        self.press("\x1b", [b"[", b"A"])  # up at offset 0: stays put
+        self.assertEqual(state._ui["offset"], 0)
         self.assertEqual(state._ui["sel"], 1)
+        self.press("\x1b", [b"[", b"B"])  # down: scrolls
+        self.assertEqual(state._ui["offset"], 1)
+
+    def test_enter_on_connect_tab_starts_linking(self):
+        state._ui["page"] = "connect"
+        with mock.patch.object(keys, "start_linking") as m:
+            self.press("\r", [], readable=False)
+        m.assert_called_once()
+        self.assertEqual(state._ui["view"], "list")  # mocked: nothing else
 
     def test_left_arrow_returns_to_list(self):
         state._ui["view"] = "detail"

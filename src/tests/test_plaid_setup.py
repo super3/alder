@@ -31,20 +31,21 @@ class TestPlaidSetup(unittest.TestCase):
 
     def test_save_token_sets_mode_600(self):
         plaid_setup.save_token("access-y")
-        self.assertEqual(self.token_file.read_text(), "access-y")
+        self.assertEqual(json.loads(self.token_file.read_text()), ["access-y"])
         self.assertEqual(oct(self.token_file.stat().st_mode & 0o777), "0o600")
 
     def test_show_prints_accounts(self):
         acct = {"name": "Credit Card ••1234", "kind": "credit",
                 "availableBalance": 3800.0}
         buf = io.StringIO()
-        with mock.patch.object(plaid, "load_access_token",
-                               return_value="access-sandbox-1234567890"), \
+        with mock.patch.object(plaid, "load_tokens",
+                               return_value=["access-sandbox-1234567890"]), \
              mock.patch.object(plaid, "normalized_accounts",
                                return_value=[acct]), \
              contextlib.redirect_stdout(buf):
             plaid_setup.show()
         text = buf.getvalue()
+        self.assertIn("access token: access-s\u2026", text)
         self.assertIn("connected accounts", text)
         self.assertIn("Credit Card", text)
         self.assertIn("$3,800.00", text)
@@ -67,13 +68,13 @@ class TestPlaidSetup(unittest.TestCase):
         buf = io.StringIO()
         with mock.patch.object(plaid, "exchange_public_token",
                                return_value="access-y"), \
-             mock.patch.object(plaid, "load_access_token",
-                               return_value="access-y"), \
+             mock.patch.object(plaid, "load_tokens",
+                               return_value=["access-y"]), \
              mock.patch.object(plaid, "normalized_accounts",
                                return_value=[]), \
              contextlib.redirect_stdout(buf):
             self.assertEqual(plaid_setup.main(["public-x"]), 0)
-        self.assertEqual(self.token_file.read_text(), "access-y")
+        self.assertEqual(json.loads(self.token_file.read_text()), ["access-y"])
 
     def test_main_runtime_error_exits_1(self):
         err = io.StringIO()
@@ -128,7 +129,7 @@ class TestPlaidSetup(unittest.TestCase):
              mock.patch("webbrowser.open", side_effect=browse), \
              contextlib.redirect_stdout(buf):
             plaid_setup.do_link(port=port)
-        self.assertEqual(self.token_file.read_text(), "access-y")
+        self.assertEqual(json.loads(self.token_file.read_text()), ["access-y"])
         # the link-token payload must carry every field Plaid requires
         link_payload = dict(seen_payloads)["/link/token/create"]
         for field in ("client_name", "country_codes", "language",
@@ -169,7 +170,7 @@ class TestPlaidSetup(unittest.TestCase):
              mock.patch("webbrowser.open", side_effect=fake_open), \
              contextlib.redirect_stdout(io.StringIO()):
             plaid_setup.do_link(port=port)
-        self.assertEqual(self.token_file.read_text(), "access-y")
+        self.assertEqual(json.loads(self.token_file.read_text()), ["access-y"])
 
     def test_do_link_keyboard_interrupt(self):
         with mock.patch.object(plaid, "_post",
@@ -189,8 +190,8 @@ class TestPlaidSetupEntry(unittest.TestCase):
         import runpy
         with mock.patch.object(sys, "argv",
                                ["plaid_setup.py", "--show"]), \
-             mock.patch.object(plaid, "load_access_token",
-                               return_value="access-sandbox-xyz"), \
+             mock.patch.object(plaid, "load_tokens",
+                               return_value=["access-sandbox-xyz"]), \
              mock.patch.object(plaid, "normalized_accounts", return_value=[]), \
              contextlib.redirect_stdout(io.StringIO()):
             with self.assertRaises(SystemExit) as cm:

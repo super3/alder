@@ -30,19 +30,25 @@ Credit-card data comes from Plaid. Add your Plaid keys to `.env`
 (`PLAID_CLIENT_ID`, `PLAID_SECRET`, `PLAID_ENV` — sandbox or production),
 then connect an account either:
 
-- in the dashboard: press `a` (or Enter on the top-bar option) — this opens
+- in the dashboard: press `a` (or move to the Connect tab with `→` and
+  press `⏎`) — this opens
   Plaid Link in your browser and saves the access token to `.plaid_token`
-  (chmod 600, gitignored), or
+  (chmod 600, gitignored). Each card you link is added to that file as its
+  own token, so previously linked cards are never replaced, or
 - from the CLI: `python3 -m src.plaid_setup --link` (also `--show`, or pass a
   public token to exchange it directly)
+
+Plaid account names come from your institution and can't be changed there —
+to rename a card locally, map its account id to a display name in
+`.plaid_names.json` (gitignored).
 
 ## Using the dashboard
 
 | Key | Action |
 | --- | --- |
 | `↑` / `↓` | select an account / scroll transactions |
-| `⏎` | open account detail |
-| `←` / `→` | switch tabs (Finance / Taxes), back out of detail |
+| `⏎` | open account detail; on the Connect tab, start Plaid Link |
+| `←` / `→` | switch tabs (Accounts / Taxes / Connect); `←` backs out of detail |
 | `a` | connect a new account (Plaid Link) |
 | `q` | quit |
 
@@ -90,8 +96,8 @@ src/
   formatting.py     money and date formatting
   cache.py          TTL cache; envfile.py  .env parsing
   paths.py          where the local secrets live
+  design.md         the terminal-dashboard style guide the UI follows
   tests/            unittest suite, one file per module (network mocked)
-design.md         the terminal-dashboard style guide the UI follows
 site/             static landing page deployed to GitHub Pages
 ```
 
