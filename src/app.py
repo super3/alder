@@ -6,6 +6,7 @@ import threading
 import time
 from pathlib import Path
 
+from src import localcache
 from src import state
 from src.fetching import fetch_loop
 from src.keys import handle_key
@@ -69,6 +70,13 @@ def main():
     signal.signal(signal.SIGINT, on_signal)
     signal.signal(signal.SIGTERM, on_signal)
     signal.signal(signal.SIGHUP, on_signal)
+
+    # instant start: render the last successful fetch right away; the
+    # background fetch below replaces it as soon as the providers answer
+    cached = localcache.load()
+    if cached:
+        with state._state_lock:
+            state._state["data"], state._state["fetched_at"] = cached
 
     # background data fetching; UI stays responsive no matter what the API does
     fetch_stop = threading.Event()

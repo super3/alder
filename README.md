@@ -53,8 +53,11 @@ to rename a card locally, map its account id to a display name in
 | `q` | quit |
 
 The UI redraws every 10 seconds; API responses are cached for 1 hour
-(`CACHE_TTL` in `mercury.py` / `plaid.py`). The dashboard hot-reloads when
-`dashboard.py` or `mercury.py` change on disk.
+(`CACHE_TTL` in `mercury.py` / `plaid.py`). The last successful fetch is
+also kept on disk (`.alder_cache.json`, chmod 600, gitignored), so the
+dashboard opens instantly with your latest numbers and refreshes in the
+background. The dashboard hot-reloads when `dashboard.py` or any `src/`
+module changes on disk.
 
 ## Tests
 
@@ -95,6 +98,7 @@ src/
   terminal.py       ANSI primitives: colors, boxes, sizing
   formatting.py     money and date formatting
   cache.py          TTL cache; envfile.py  .env parsing
+  localcache.py     last successful fetch, so cold starts are instant
   paths.py          where the local secrets live
   design.md         the terminal-dashboard style guide the UI follows
   tests/            unittest suite, one file per module (network mocked)

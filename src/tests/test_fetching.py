@@ -1,19 +1,34 @@
 #!/usr/bin/env python3
 """Tests for fetching.py: the background data fetch cycle."""
 
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from src import fetching
+from src import localcache
 from src import mercury
 from src import plaid
 from src import state
 from src.tests.support import SAMPLE_ACCT, FakeStop, set_state
 
 
+def cache_to_tmp(testcase):
+    """Point the local cache at a temp file; returns the path."""
+    tmp = tempfile.TemporaryDirectory()
+    testcase.addCleanup(tmp.cleanup)
+    path = Path(tmp.name) / ".alder_cache.json"
+    patcher = mock.patch.object(localcache, "CACHE_FILE", path)
+    patcher.start()
+    testcase.addCleanup(patcher.stop)
+    return path
+
+
 class TestFetchLoop(unittest.TestCase):
     def setUp(self):
         set_state(data=None, error=None, fetched_at=None)
+        self.cache_file = cache_to_tmp(self)
 
     def tearDown(self):
         set_state(data=None, error=None, fetched_at=None)
@@ -48,10 +63,28 @@ class TestFetchLoop(unittest.TestCase):
             fetching.fetch_loop(stop)
         self.assertEqual(stop.wait_time, mercury.CACHE_TTL)
 
+    def test_success_saves_local_cache(self):
+        with mock.patch.object(mercury, "accounts",
+                               return_value=[SAMPLE_ACCT]), \
+             mock.patch.object(mercury, "transactions", return_value=[]):
+            fetching.fetch_loop(FakeStop())
+        cached = localcache.load()
+        self.assertIsNotNone(cached)
+        data, fetched_at = cached
+        self.assertEqual(data[0][0], SAMPLE_ACCT)
+        self.assertIsNotNone(fetched_at)
+
+    def test_failure_does_not_touch_local_cache(self):
+        with mock.patch.object(mercury, "accounts",
+                               side_effect=ConnectionError("boom")):
+            fetching.fetch_loop(FakeStop())
+        self.assertIsNone(localcache.load())
+
 
 class TestFetchLoopPlaid(unittest.TestCase):
     def setUp(self):
         set_state(data=None, error=None, fetched_at=None)
+        self.cache_file = cache_to_tmp(self)
 
     def tearDown(self):
         set_state(data=None, error=None, fetched_at=None)

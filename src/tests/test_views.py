@@ -180,7 +180,7 @@ class TestViews(unittest.TestCase):
         self.assertNotIn("\u203a", cash_part)   # marker left the CASH box
         self.assertIn("\u203a", credit_part)    # and landed in CREDIT
         # cards carry the same data-freshness readout as checking accounts
-        self.assertIn("0m ago", credit_part)
+        self.assertIn("0s ago", credit_part)  # fetched just now
 
     def test_sel_clamped_past_navigable_accounts(self):
         loan = dict(SAMPLE_ACCT, id="loan-1", nickname="Student Loan 7777",

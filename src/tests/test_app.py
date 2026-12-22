@@ -4,12 +4,15 @@
 import contextlib
 import io
 import sys
+import tempfile
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from src import app
 import dashboard
+from src import localcache
 from src import mercury
 from src import state
 from src import terminal
@@ -83,6 +86,10 @@ class TestMainLoop(unittest.TestCase):
 
         mocks = {}
         with contextlib.ExitStack() as st:
+            # never read (or write) the developer's real cache file
+            tmp = st.enter_context(tempfile.TemporaryDirectory())
+            st.enter_context(mock.patch.object(
+                localcache, "CACHE_FILE", Path(tmp) / ".alder_cache.json"))
             st.enter_context(mock.patch.object(
                 sys.stdin, "isatty", return_value=is_tty))
             st.enter_context(mock.patch.object(
@@ -113,6 +120,17 @@ class TestMainLoop(unittest.TestCase):
             st.enter_context(contextlib.redirect_stdout(out))
             app.main()
             return out, mocks
+
+    def test_cached_data_shows_before_first_fetch(self):
+        # instant start: main() seeds state from the local cache before
+        # the (mocked) fetch thread could produce anything
+        set_state(data=None, fetched_at=None)
+        with mock.patch.object(localcache, "load",
+                               return_value=(sample_data(), 12345.0)):
+            self.run_main([b"q"])
+        with state._state_lock:
+            self.assertEqual(state._state["data"], sample_data())
+            self.assertEqual(state._state["fetched_at"], 12345.0)
 
     def test_quit_on_q(self):
         out, mocks = self.run_main([b"q"])
@@ -187,6 +205,10 @@ class TestMainEntry(unittest.TestCase):
         import runpy
         reads = iter([b"q"])
         with contextlib.ExitStack() as st:
+            # the real fetch thread runs here: keep its cache writes in tmp
+            tmp = st.enter_context(tempfile.TemporaryDirectory())
+            st.enter_context(mock.patch.object(
+                localcache, "CACHE_FILE", Path(tmp) / ".alder_cache.json"))
             st.enter_context(mock.patch.object(
                 sys.stdin, "isatty", return_value=False))
             st.enter_context(mock.patch.object(

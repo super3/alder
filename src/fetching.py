@@ -6,6 +6,7 @@ results land in state._state under state._state_lock.
 
 import time
 
+from src import localcache
 from src import mercury
 from src import plaid
 
@@ -30,6 +31,9 @@ def fetch_data():
     with _state_lock:
         _state["data"], _state["error"] = data, None
         _state["fetched_at"] = time.time()
+        fetched = _state["fetched_at"]
+    # keep the last good fetch for the next instant start (never fatal)
+    localcache.save(data, fetched)
 
 
 def fetch_loop(stop):
