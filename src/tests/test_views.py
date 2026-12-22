@@ -7,6 +7,7 @@ import time
 import unittest
 from unittest import mock
 
+from src import properties
 from src import state
 from src import views
 from src.accounts import is_cash
@@ -18,6 +19,10 @@ from src.tests.support import (SAMPLE_ACCT, SAMPLE_TXN, reset_ui, sample_data,
 class TestViews(unittest.TestCase):
     def setUp(self):
         reset_ui()
+        # never read the developer's real properties file
+        props = mock.patch.object(properties, "load", return_value=[])
+        props.start()
+        self.addCleanup(props.stop)
         self.size_patcher = mock.patch.object(
             views, "screen_size", lambda: (100, 30))
         self.size_patcher.start()
@@ -46,6 +51,28 @@ class TestViews(unittest.TestCase):
         self.assert_rows_fit(lines)
         text = "\n".join(strip(l) for l in lines)
         self.assertIn("Connect", text)
+
+    def test_list_view_shows_tracked_properties(self):
+        set_state(data=sample_data(), fetched_at=time.time())
+        with mock.patch.object(properties, "load",
+                               return_value=[{"label": "Primary home",
+                                              "address": "123 Sample St",
+                                              "value": 412000},
+                                             {"address": "9 Elsewhere Rd"}]):
+            lines = views.build_screen()
+        self.assert_rows_fit(lines)
+        text = "\n".join(strip(l) for l in lines)
+        self.assertIn("REAL ESTATE (2)", text)
+        self.assertIn("Primary home", text)
+        self.assertIn("123 Sample St", text)
+        self.assertIn("$412,000", text)
+        self.assertIn("9 Elsewhere Rd", text)
+
+    def test_real_estate_hidden_when_none_tracked(self):
+        # setUp patches load to []: the section stays out of the way
+        set_state(data=sample_data(), fetched_at=time.time())
+        text = "\n".join(strip(l) for l in views.build_screen())
+        self.assertNotIn("REAL ESTATE", text)
 
     def test_taxes_view_shows_connect_tab(self):
         set_state(data=sample_data(), fetched_at=time.time())
@@ -348,6 +375,9 @@ class TestRender(unittest.TestCase):
     def setUp(self):
         reset_ui()
         set_state(data=sample_data(), fetched_at=time.time())
+        props = mock.patch.object(properties, "load", return_value=[])
+        props.start()
+        self.addCleanup(props.stop)
         self.patcher = mock.patch.object(
             views, "screen_size", lambda: (100, 30))
         self.patcher.start()

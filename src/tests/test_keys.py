@@ -6,6 +6,7 @@ import unittest
 from unittest import mock
 
 from src import keys
+from src import properties
 from src import state
 from src.terminal import strip
 from src import views
@@ -17,6 +18,9 @@ class TestKeys(unittest.TestCase):
     def setUp(self):
         reset_ui()
         set_state(data=sample_data(), fetched_at=time.time())
+        props = mock.patch.object(properties, "load", return_value=[])
+        props.start()
+        self.addCleanup(props.stop)
 
     def tearDown(self):
         set_state(data=None, error=None, fetched_at=None)

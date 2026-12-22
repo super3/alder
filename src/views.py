@@ -4,6 +4,7 @@ import sys
 
 from src.accounts import acct_balance, acct_label, acct_tail, is_cash, is_credit
 from src.formatting import fmt_bal
+from src import properties
 from src.state import _link, _state, _state_lock, _ui, freshness
 from src.terminal import (BOLD, CYAN, DIM, GREEN, GREY, HIDE_CURSOR, HOME,
                       MAGENTA, RED, RESET, box, highlight, screen_size,
@@ -133,13 +134,40 @@ def linking_view(W, data):
             + ["", footer(hint)])
 
 
-def list_view(W, cash, credit):
-    return (top_bar(W, cash, None, _ui["page"]) + [""]
-            + account_section(W, cash, "CASH")
-            + [""]
-            + account_section(W, credit, "CREDIT CARDS", base=len(cash),
-                              empty_msg="no credit cards")
-            + ["", footer("↑/↓ select  ⏎ open  ←/→ tabs", refresh=True)])
+def real_estate_section(W, properties_list):
+    """REAL ESTATE box: hand-entered properties, in file order."""
+    inner = W - 4
+    title = f"REAL ESTATE ({len(properties_list)})"
+    rows = []
+    for i, p in enumerate(properties_list):
+        if i:
+            rows.append("")  # separate property rows
+        addr = f"{MAGENTA}{p['address']}{RESET}"
+        value = p.get("value")
+        if isinstance(value, (int, float)):
+            # value sits right-aligned on the primary row, like a balance
+            val = f"{GREEN}{BOLD}${value:,.0f}{RESET}"
+            rows.append(spread(f"  {addr}", val, inner))
+        else:
+            rows.append(f"  {addr}")
+        if p.get("label"):
+            # address is the primary row, label the dim subline — the
+            # same name-over-kind order as the account cards
+            rows.append(f"  {DIM}{p['label']}{RESET}")
+    return box(title, CYAN, rows, W)
+
+
+def list_view(W, cash, credit, properties_list):
+    parts = (top_bar(W, cash, None, _ui["page"]) + [""]
+             + account_section(W, cash, "CASH")
+             + [""]
+             + account_section(W, credit, "CREDIT CARDS", base=len(cash),
+                               empty_msg="no credit cards"))
+    if properties_list:
+        # tracked properties are opt-in: the section appears only when
+        # .properties.json has entries
+        parts += [""] + real_estate_section(W, properties_list)
+    return parts + ["", footer("↑/↓ select  ⏎ open  ←/→ tabs", refresh=True)]
 
 
 def taxes_view(W, cash, data):
@@ -207,7 +235,7 @@ def build_screen():
         return taxes_view(W, cash, data)
     if _ui["view"] == "detail" and (cash or credit):
         return detail_view(W, H, cash + credit)
-    return list_view(W, cash, credit)
+    return list_view(W, cash, credit, properties.load())
 
 
 def render():

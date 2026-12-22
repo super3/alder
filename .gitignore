@@ -38,3 +38,6 @@ coverage/
 
 # Local account renames (Plaid account ids -> display names)
 .plaid_names.json
+
+# Hand-entered real estate (personal data)
+.properties.json

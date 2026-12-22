@@ -10,6 +10,7 @@ from src import keys
 from src import linking
 from src import plaid
 from src import plaid_link
+from src import properties
 from src import state
 from src import views
 from src.terminal import strip
@@ -20,6 +21,9 @@ class TestLinking(unittest.TestCase):
     def setUp(self):
         reset_ui()
         set_state(data=sample_data(), fetched_at=time.time())
+        props = mock.patch.object(properties, "load", return_value=[])
+        props.start()
+        self.addCleanup(props.stop)
 
     def tearDown(self):
         set_state(data=None, error=None, fetched_at=None)
