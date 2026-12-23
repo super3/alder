@@ -8,7 +8,8 @@ _state_lock and read by the renderer.
 import threading
 import time
 
-_ui = {"sel": 0, "view": "list", "offset": 0, "page": "finance"}
+_ui = {"sel": 0, "view": "list", "offset": 0, "list_off": 0,
+       "scroll": 0, "page": "finance"}
 _PAGES = ["finance", "taxes", "connect"]
 # in-app Plaid Link progress (written by the worker thread, read by the UI)
 _link = {"status": "", "error": None, "done": False,
@@ -23,6 +24,8 @@ def cycle_page(delta):
     _ui["page"] = _PAGES[(_PAGES.index(_ui["page"]) + delta) % len(_PAGES)]
     _ui["view"] = "list"
     _ui["offset"] = 0
+    _ui["list_off"] = 0
+    _ui["scroll"] = 0
 
 
 def freshness():

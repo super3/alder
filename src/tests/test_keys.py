@@ -34,6 +34,58 @@ class TestKeys(unittest.TestCase):
         self.press("\r", [], readable=False)
         self.assertEqual(state._ui["view"], "detail")
 
+    def test_down_at_last_account_requests_page_scroll(self):
+        # one account: the selection is already on the last one, so ↓
+        # requests a page scroll instead of clamping
+        self.press("\x1b", [b"[", b"B"])  # down
+        self.assertEqual(state._ui["scroll"], 1)
+        self.assertEqual(state._ui["sel"], 0)
+
+    def test_down_moves_selection_before_scrolling(self):
+        two = sample_data() + [(dict(SAMPLE_ACCT, id="acct-2",
+                                     nickname="Savings 4242"), [])]
+        set_state(data=two, fetched_at=time.time())
+        self.press("\x1b", [b"[", b"B"])  # down: sel 0 -> 1
+        self.assertEqual(state._ui["sel"], 1)
+        self.assertEqual(state._ui["scroll"], 0)
+        self.press("\x1b", [b"[", b"B"])  # down at the end: scroll request
+        self.assertEqual(state._ui["scroll"], 1)
+
+    def test_up_moves_selection_up(self):
+        two = sample_data() + [(dict(SAMPLE_ACCT, id="acct-2",
+                                     nickname="Savings 4242"), [])]
+        set_state(data=two, fetched_at=time.time())
+        state._ui["sel"] = 1
+        self.press("\x1b", [b"[", b"A"])  # up: selection moves
+        self.assertEqual(state._ui["sel"], 0)
+        self.press("\x1b", [b"[", b"A"])  # up at the top: stays put
+        self.assertEqual(state._ui["sel"], 0)
+
+    def test_down_continues_into_properties(self):
+        # the real-estate rows take part in selection: ↓ walks from the
+        # last account straight onto the properties
+        with mock.patch.object(properties, "load",
+                               return_value=[{"address": "123 Sample St"}]):
+            self.press("\x1b", [b"[", b"B"])  # down: account -> property
+            self.assertEqual(state._ui["sel"], 1)
+            self.assertEqual(state._ui["scroll"], 0)
+            self.press("\x1b", [b"[", b"B"])  # down at the very bottom
+            self.assertEqual(state._ui["scroll"], 1)
+
+    def test_enter_on_property_does_not_open_detail(self):
+        with mock.patch.object(properties, "load",
+                               return_value=[{"address": "123 Sample St"}]):
+            state._ui["sel"] = 1  # the property row, past the one account
+            self.press("\r", [], readable=False)
+            self.assertEqual(state._ui["view"], "list")
+
+    def test_page_switch_resets_list_scroll(self):
+        state._ui["list_off"] = 4
+        state._ui["scroll"] = 1
+        self.press("\x1b", [b"[", b"C"])  # right -> taxes page
+        self.assertEqual(state._ui["list_off"], 0)
+        self.assertEqual(state._ui["scroll"], 0)
+
     def test_right_switches_to_taxes_page(self):
         self.press("\x1b", [b"[", b"C"])
         self.assertEqual(state._ui["page"], "taxes")

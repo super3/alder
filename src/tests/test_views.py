@@ -68,6 +68,56 @@ class TestViews(unittest.TestCase):
         self.assertIn("$412,000", text)
         self.assertIn("9 Elsewhere Rd", text)
 
+    def test_selection_scrolls_real_estate_into_view(self):
+        # small screen: moving the selection onto the last property must
+        # scroll it into view — ↓ walks from the accounts onto the real
+        # estate rows and the view follows the selection
+        two = sample_data() + [(dict(SAMPLE_ACCT, id="acct-2",
+                                     nickname="Savings 4242"), [])]
+        set_state(data=two, fetched_at=time.time())
+        props = [{"address": f"{i} Sample St", "label": f"Property {i}"}
+                 for i in range(3)]
+        with mock.patch.object(properties, "load", return_value=props):
+            with mock.patch.object(views, "screen_size",
+                                   lambda: (100, 12)):
+                state._ui["sel"] = 4  # 2 accounts + the last of 3 props
+                lines = views.build_screen()
+        text = "\n".join(strip(l) for l in lines)
+        self.assertIn("2 Sample St", text)      # the selected property
+        self.assertNotIn("0 Sample St", text)   # the first scrolled off
+        self.assertLessEqual(len(lines), 12)
+        # the selection marker sits on the property row
+        marked = [l for l in (strip(x) for x in lines) if "›" in l]
+        self.assertTrue(any("2 Sample St" in l for l in marked))
+
+    def test_scroll_request_pages_the_list(self):
+        # a +1 scroll request (as ↓ at the last account sets it) moves a
+        # full page down; the request is consumed by the view
+        two = sample_data() + [(dict(SAMPLE_ACCT, id="acct-2",
+                                     nickname="Savings 4242"), [])]
+        set_state(data=two, fetched_at=time.time())
+        with mock.patch.object(properties, "load",
+                               return_value=[{"address": "123 Sample St",
+                                              "label": "Primary home"}]):
+            with mock.patch.object(views, "screen_size",
+                                   lambda: (100, 12)):
+                state._ui["scroll"] = 1
+                views.build_screen()
+                self.assertEqual(state._ui["scroll"], 0)  # consumed
+                first = state._ui["list_off"]
+                self.assertGreater(first, 0)               # moved down
+                state._ui["scroll"] = -1
+                views.build_screen()
+                self.assertEqual(state._ui["list_off"], 0)  # back to top
+
+    def test_list_off_clamped_when_content_fits(self):
+        set_state(data=sample_data(), fetched_at=time.time())
+        state._ui["list_off"] = 50
+        lines = views.build_screen()  # 100x30: one account fits easily
+        self.assertEqual(state._ui["list_off"], 0)
+        text = "\n".join(strip(l) for l in lines)
+        self.assertIn("Mercury Checking", text)  # nothing scrolled away
+
     def test_real_estate_hidden_when_none_tracked(self):
         # setUp patches load to []: the section stays out of the way
         set_state(data=sample_data(), fetched_at=time.time())

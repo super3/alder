@@ -4,7 +4,16 @@ import os
 
 from src.accounts import is_cash, is_credit
 from src.linking import end_linking, start_linking
+from src import properties
 from src.state import _state, _state_lock, _ui, cycle_page
+
+
+def _navigable():
+    """Selectable rows on the finance list: accounts, then properties."""
+    with _state_lock:
+        data = _state["data"] or []
+    n = sum(1 for d in data if is_cash(d[0]) or is_credit(d[0]))
+    return n + len(properties.load())
 
 
 def handle_key(ch, fd, select):
@@ -51,12 +60,19 @@ def _activate():
     if _ui["page"] == "connect" and _ui["view"] == "list":
         start_linking()  # Connect tab: ⏎ kicks off Plaid Link
     elif _ui["view"] == "list" and _ui["page"] == "finance":
-        _ui["view"] = "detail"
-        _ui["offset"] = 0
+        with _state_lock:
+            data = _state["data"] or []
+        accounts = sum(1 for d in data
+                       if is_cash(d[0]) or is_credit(d[0]))
+        if _ui["sel"] < accounts:
+            # real-estate rows are inert: only accounts open a detail view
+            _ui["view"] = "detail"
+            _ui["offset"] = 0
 
 
 def _move_up():
     if _ui["view"] == "list":
+        # the list view scrolls to keep the selection on screen
         _ui["sel"] = max(_ui["sel"] - 1, 0)
     elif _ui["view"] == "detail":
         _ui["offset"] = max(_ui["offset"] - 1, 0)
@@ -64,11 +80,13 @@ def _move_up():
 
 def _move_down():
     if _ui["view"] == "list":
-        with _state_lock:
-            data = _state["data"] or []
-            n = sum(1 for d in data
-                    if is_cash(d[0]) or is_credit(d[0]))
-        _ui["sel"] = min(_ui["sel"] + 1, max(n - 1, 0))
+        n = _navigable()
+        if _ui["sel"] < n - 1:
+            _ui["sel"] += 1
+        else:
+            # bottom of the list: request a page scroll. The view consumes
+            # the request and clamps it to the content.
+            _ui["scroll"] = 1
     elif _ui["view"] == "detail":
         _ui["offset"] += 1
 

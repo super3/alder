@@ -71,19 +71,23 @@ def account_section(W, data, name, base=0, empty_msg="no accounts"):
 
     `base` is the number of accounts preceding this section in selection
     order (the CASH list), so the › marker tracks the global selection.
+    Returns the box rows plus the box-relative row of each account card,
+    so the list view can scroll the selection into view.
     """
     sel = _ui["sel"]
     fresh = freshness()
     total = sum(acct_balance(a) for a, _ in data)
     title = f"{name} ({GREEN}{fmt_bal(total)}{RESET})"
     if not data:
-        return box(title, CYAN, ["", f"{DIM}{empty_msg}{RESET}", ""], W)
+        return box(title, CYAN, ["", f"{DIM}{empty_msg}{RESET}", ""], W), []
     rows = []
+    items = []
     for i, (acct, _txns) in enumerate(data):
         if i:
             rows.append("")  # separate account cards
+        items.append(len(rows) + 1)  # +1: the box top border comes first
         rows += account_card(W, acct, base + i == sel, fresh)
-    return box(title, CYAN, rows, W)
+    return box(title, CYAN, rows, W), items
 
 
 def taxes_section(W, data):
@@ -134,40 +138,88 @@ def linking_view(W, data):
             + ["", footer(hint)])
 
 
-def real_estate_section(W, properties_list):
-    """REAL ESTATE box: hand-entered properties, in file order."""
+def real_estate_section(W, properties_list, base=0):
+    """REAL ESTATE box: hand-entered properties, in file order.
+
+    Property rows take part in list selection (`base` is the number of
+    selectable rows before this section), so ↓ walks from the last
+    account straight onto the properties. Returns the box rows plus the
+    box-relative row of each property.
+    """
+    sel = _ui["sel"]
     inner = W - 4
     title = f"REAL ESTATE ({len(properties_list)})"
     rows = []
+    items = []
     for i, p in enumerate(properties_list):
         if i:
             rows.append("")  # separate property rows
-        addr = f"{MAGENTA}{p['address']}{RESET}"
+        items.append(len(rows) + 1)  # +1: the box top border comes first
+        selected = base + i == sel
+        mark = f"{CYAN}{BOLD}›{RESET}" if selected else " "
+        addr = f"{MAGENTA}{BOLD if selected else ''}{p['address']}{RESET}"
         value = p.get("value")
         if isinstance(value, (int, float)):
             # value sits right-aligned on the primary row, like a balance
             val = f"{GREEN}{BOLD}${value:,.0f}{RESET}"
-            rows.append(spread(f"  {addr}", val, inner))
+            line = spread(f"{mark} {addr}", val, inner)
         else:
-            rows.append(f"  {addr}")
+            line = f"{mark} {addr}"
+        if selected:
+            line = highlight(line, inner)
+        rows.append(line)
         if p.get("label"):
             # address is the primary row, label the dim subline — the
             # same name-over-kind order as the account cards
-            rows.append(f"  {DIM}{p['label']}{RESET}")
-    return box(title, CYAN, rows, W)
+            lab = f"  {DIM}{p['label']}{RESET}"
+            rows.append(highlight(lab, inner) if selected else lab)
+    return box(title, CYAN, rows, W), items
 
 
-def list_view(W, cash, credit, properties_list):
-    parts = (top_bar(W, cash, None, _ui["page"]) + [""]
-             + account_section(W, cash, "CASH")
-             + [""]
-             + account_section(W, credit, "CREDIT CARDS", base=len(cash),
-                               empty_msg="no credit cards"))
+def list_view(W, H, cash, credit, properties_list):
+    cash_box, cash_items = account_section(W, cash, "CASH")
+    sections = [(cash_box, cash_items)]
+    credit_box, credit_items = account_section(
+        W, credit, "CREDIT CARDS", base=len(cash),
+        empty_msg="no credit cards")
+    sections.append((credit_box, credit_items))
     if properties_list:
         # tracked properties are opt-in: the section appears only when
         # .properties.json has entries
-        parts += [""] + real_estate_section(W, properties_list)
-    return parts + ["", footer("↑/↓ select  ⏎ open  ←/→ tabs", refresh=True)]
+        re_box, re_items = real_estate_section(
+            W, properties_list, base=len(cash) + len(credit))
+        sections.append((re_box, re_items))
+    body = []
+    item_rows = []  # body row of each selectable item, in selection order
+    for i, (sec, items) in enumerate(sections):
+        if i:
+            body.append("")  # blank line between sections
+        base = len(body)
+        body += sec
+        item_rows += [base + r for r in items]
+    # fixed rows: top bar (3), blank after it (1), blank + footer (2)
+    avail = max(H - 6, 3)
+    max_off = max(len(body) - avail, 0)
+    off = _ui["list_off"]
+    # keep the selected row on screen: ↓ walks accounts into the real
+    # estate rows, and the view follows the selection
+    if 0 <= _ui["sel"] < len(item_rows):
+        row = item_rows[_ui["sel"]]
+        if row < off:
+            off = row
+        elif row > off + avail - 1:
+            off = row - avail + 1
+    req = _ui["scroll"]
+    if req:
+        # nothing left to select: jump a full page in the requested
+        # direction (clamped to the content below)
+        _ui["scroll"] = 0
+        off += req * avail
+    off = max(0, min(off, max_off))
+    _ui["list_off"] = off
+    return (top_bar(W, cash, None, _ui["page"]) + [""]
+            + body[off:off + avail]
+            + ["", footer("↑/↓ select  ⏎ open  ←/→ tabs", refresh=True)])
 
 
 def taxes_view(W, cash, data):
@@ -224,9 +276,11 @@ def build_screen():
                 + box(title, color, ["", f"{error[:W - 8]}", ""], W))
     cash = [d for d in data if is_cash(d[0])]
     credit = [d for d in data if is_credit(d[0])]
-    # selection spans CASH then CREDIT; hidden kinds (loans, investments)
-    # are not navigable at all
-    _ui["sel"] = min(_ui["sel"], max(len(cash) + len(credit) - 1, 0))
+    props = properties.load()
+    # selection spans CASH, CREDIT, then tracked properties; hidden kinds
+    # (loans, investments) are not navigable at all
+    _ui["sel"] = min(_ui["sel"],
+                     max(len(cash) + len(credit) + len(props) - 1, 0))
     if _ui["view"] == "linking":
         return linking_view(W, data)  # the flow wins over any page
     if _ui["page"] == "connect":
@@ -235,7 +289,7 @@ def build_screen():
         return taxes_view(W, cash, data)
     if _ui["view"] == "detail" and (cash or credit):
         return detail_view(W, H, cash + credit)
-    return list_view(W, cash, credit, properties.load())
+    return list_view(W, H, cash, credit, props)
 
 
 def render():
