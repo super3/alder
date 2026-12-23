@@ -33,12 +33,15 @@ ENVS = {
 }
 CACHE_TTL = 3600          # seconds between API refreshes (1 hour)
 TXN_DAYS = 90             # transaction window pulled from Plaid
+RECENT_DAYS = 14          # recent slice: pending and new txns live here
 TXN_PAGE_CAP = 100        # /transactions/get silently caps results at this
+HISTORY_TTL = 86400       # the history slice refreshes once a day
 TOKEN_FILE = app_root() / ".plaid_token"
 ENV_FILE = app_root() / ".env"
 NAMES_FILE = app_root() / ".plaid_names.json"
 
 _cache = TTLCache(CACHE_TTL)
+_history_cache = TTLCache(HISTORY_TTL)
 
 
 def config():
@@ -173,6 +176,7 @@ def load_names():
 def reset_cache():
     """Drop cached API data (call after linking a new item)."""
     _cache.clear()
+    _history_cache.clear()
 
 
 def _accounts_for(token):
@@ -188,12 +192,39 @@ def accounts():
 
 
 def transactions():
-    """Raw Plaid transactions (last TXN_DAYS), cached, fully paginated."""
+    """Raw Plaid transactions (last TXN_DAYS), cached, fully paginated.
+
+    Fetched as two windows so an hourly refresh stays cheap: the recent
+    slice — where pending and brand-new transactions live — refreshes on
+    the normal TTL, the older history slice only once a day. The day
+    where the windows meet belongs to both; the merge dedupes it.
+    """
     end = date.today()
-    start = end - timedelta(days=TXN_DAYS)
-    return _cache.get_or_fetch(
-        f"plaid:txns:{start}:{end}",
-        lambda: _fetch_all_transactions(start.isoformat(), end.isoformat()))
+    recent_start = end - timedelta(days=RECENT_DAYS)
+    full_start = end - timedelta(days=TXN_DAYS)
+    recent = _cache.get_or_fetch(
+        f"plaid:txns:recent:{recent_start}:{end}",
+        lambda: _fetch_all_transactions(recent_start.isoformat(),
+                                        end.isoformat()))
+    history = _history_cache.get_or_fetch(
+        f"plaid:txns:history:{full_start}:{recent_start}",
+        lambda: _fetch_all_transactions(full_start.isoformat(),
+                                        recent_start.isoformat()))
+    return _merge_transactions(history, recent)
+
+
+def _merge_transactions(*windows):
+    """Combine fetched windows, newest first, deduped by transaction id."""
+    seen, out = set(), []
+    for txns in windows:
+        for t in txns:
+            tid = t.get("transaction_id")
+            if tid in seen:
+                continue
+            seen.add(tid)
+            out.append(t)
+    out.sort(key=lambda t: t.get("date") or "", reverse=True)
+    return out
 
 
 def _fetch_all_transactions(start, end):

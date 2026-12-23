@@ -10,6 +10,7 @@ import threading
 import time
 import unittest
 import urllib.error
+from datetime import date, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -129,6 +130,7 @@ class TestPlaidConfig(unittest.TestCase):
 class TestPlaidApi(unittest.TestCase):
     def setUp(self):
         plaid._cache.clear()
+        plaid._history_cache.clear()
         self.tmp = tempfile.TemporaryDirectory()
         self.token_file = Path(self.tmp.name) / ".plaid_token"
         self.stack = contextlib.ExitStack()
@@ -142,6 +144,7 @@ class TestPlaidApi(unittest.TestCase):
     def tearDown(self):
         self.stack.close()
         plaid._cache.clear()
+        plaid._history_cache.clear()
         self.tmp.cleanup()
 
     def http_error(self, body, code=400):
@@ -203,7 +206,8 @@ class TestPlaidApi(unittest.TestCase):
             plaid.accounts()
             plaid.transactions()
             plaid.transactions()
-        self.assertEqual(m.call_count, 2)  # one per endpoint
+        # accounts once; transactions hits the recent and history windows
+        self.assertEqual(m.call_count, 3)
 
     def test_transactions_split_capped_range(self):
         # a full-range response at the cap triggers a recursive split; the
@@ -223,7 +227,7 @@ class TestPlaidApi(unittest.TestCase):
                                      + [{"transaction_id": f"b{i}"}
                                         for i in range(59)])}
         with mock.patch.object(plaid, "_post", side_effect=fake_post):
-            txns = plaid.transactions()
+            txns = plaid._fetch_all_transactions("2026-01-01", "2026-03-31")
         self.assertEqual(len(calls), 3)     # full range + two halves
         self.assertEqual(len(txns), 119)    # 60 + 60 - 1 deduped
 
@@ -238,9 +242,82 @@ class TestPlaidApi(unittest.TestCase):
                         "total_transactions": 5}
             return {"transactions": []}
         with mock.patch.object(plaid, "_post", side_effect=fake_post):
-            txns = plaid.transactions()
+            txns = plaid._fetch_all_transactions("2026-01-01", "2026-03-31")
         self.assertEqual(len(calls), 3)  # full range + two halves
         self.assertEqual(txns, [])
+
+    def test_transactions_fetches_recent_and_history_windows(self):
+        # the recent slice and the history slice are fetched as separate
+        # windows and merged newest first
+        end = date.today()
+        rs = (end - timedelta(days=plaid.RECENT_DAYS)).isoformat()
+        fs = (end - timedelta(days=plaid.TXN_DAYS)).isoformat()
+        calls = []
+
+        def fake_post(path, payload):
+            calls.append((payload["start_date"], payload["end_date"]))
+            if payload["start_date"] == rs:
+                return {"transactions": [
+                    {"transaction_id": "r1", "date": str(end)}]}
+            return {"transactions": [
+                {"transaction_id": "h1", "date": fs}]}
+
+        with mock.patch.object(plaid, "_post", side_effect=fake_post):
+            txns = plaid.transactions()
+        self.assertEqual(calls, [(rs, str(end)), (fs, rs)])
+        self.assertEqual([t["transaction_id"] for t in txns], ["r1", "h1"])
+
+    def test_merge_dedupes_and_sorts_newest_first(self):
+        # the boundary day belongs to both windows; it must appear once
+        windows = [
+            [{"transaction_id": "old", "date": "2026-10-01"},
+             {"transaction_id": "bnd", "date": "2026-12-09"}],
+            [{"transaction_id": "bnd", "date": "2026-12-09"},
+             {"transaction_id": "new", "date": "2026-12-23"}],
+        ]
+        out = plaid._merge_transactions(*windows)
+        self.assertEqual([t["transaction_id"] for t in out],
+                         ["new", "bnd", "old"])
+
+    def test_both_windows_cached_mean_no_api_calls(self):
+        # prime both windows as fresh: an hourly refresh must not fetch
+        end = date.today()
+        rs = end - timedelta(days=plaid.RECENT_DAYS)
+        fs = end - timedelta(days=plaid.TXN_DAYS)
+        now = time.time()
+        plaid._cache[f"plaid:txns:recent:{rs}:{end}"] = (
+            now, [{"transaction_id": "r1"}])
+        plaid._history_cache[f"plaid:txns:history:{fs}:{rs}"] = (
+            now, [{"transaction_id": "h1"}])
+        with mock.patch.object(plaid, "_post",
+                               side_effect=AssertionError("must not fetch")):
+            txns = plaid.transactions()
+        self.assertEqual(sorted(t["transaction_id"] for t in txns),
+                         ["h1", "r1"])
+
+    def test_history_refetches_after_its_daily_ttl(self):
+        # history older than its 24h TTL refetches; the recent slice,
+        # still inside its 1h TTL, is served from cache
+        end = date.today()
+        rs = end - timedelta(days=plaid.RECENT_DAYS)
+        fs = end - timedelta(days=plaid.TXN_DAYS)
+        now = time.time()
+        plaid._cache[f"plaid:txns:recent:{rs}:{end}"] = (
+            now, [{"transaction_id": "r1", "date": str(end)}])
+        plaid._history_cache[f"plaid:txns:history:{fs}:{rs}"] = (
+            now - plaid.HISTORY_TTL - 1, [{"transaction_id": "stale"}])
+        calls = []
+
+        def fake_post(path, payload):
+            calls.append(payload["start_date"])
+            return {"transactions": [
+                {"transaction_id": "h-new", "date": fs.isoformat()}]}
+
+        with mock.patch.object(plaid, "_post", side_effect=fake_post):
+            txns = plaid.transactions()
+        self.assertEqual(calls, [fs.isoformat()])  # only history refetched
+        self.assertEqual(sorted(t["transaction_id"] for t in txns),
+                         ["h-new", "r1"])
 
     def test_transactions_capped_single_day_range_stops(self):
         page = {"transactions": [{"transaction_id": str(i)}
