@@ -229,6 +229,30 @@ class TestViews(unittest.TestCase):
         self.assertIn("-50.00", text)
         self.assertIn("TOTAL", text)
 
+    def test_detail_view_flags_linked_transfers(self):
+        # a payment split across two accounts: the row in the selected
+        # account's detail view gets the link icon
+        a = dict(SAMPLE_ACCT, id="acct-a")
+        b = dict(SAMPLE_ACCT, id="acct-b", nickname="Savings 4242")
+        pay_out = dict(SAMPLE_TXN, id="t-out", amount=-35.88,
+                       postedAt="2026-12-11T00:00:00Z")
+        pay_in = dict(SAMPLE_TXN, id="t-in", amount=35.88,
+                      postedAt="2026-12-10")
+        set_state(data=[(a, [pay_out]), (b, [pay_in])],
+                  fetched_at=time.time())
+        state._ui["view"] = "detail"  # sel 0 = account a
+        lines = [strip(l) for l in views.build_screen()]
+        row = next(l for l in lines if "-35.88" in l)
+        # the icon leads the row, right before the date
+        self.assertIn("» Dec 11, 2026", row)
+
+    def test_unlinked_rows_have_no_icon(self):
+        set_state(data=sample_data(), fetched_at=time.time())
+        state._ui["view"] = "detail"
+        lines = [strip(l) for l in views.build_screen()]
+        row = next(l for l in lines if "-50.00" in l)
+        self.assertNotIn("»", row)
+
     def test_property_detail_header_aligns_with_rows(self):
         # an inline header once drifted a column from the rows; the
         # shared txn_header keeps titles above their values

@@ -69,6 +69,25 @@ class TestToFromColumn(unittest.TestCase):
         line = strip(txn_line(t, desc_w=20))
         self.assertIn("X" * 20 + " ", line)
 
+    def test_linked_rows_lead_with_the_icon(self):
+        # the icon column keeps the same width whether set or not, so the
+        # columns never drift
+        t = {"amount": -5.0, "counterpartyName": "Sample Person"}
+        linked = strip(txn_line(t, desc_w=40, linked=True))
+        plain = strip(txn_line(t, desc_w=40))
+        self.assertTrue(linked.startswith("»"))
+        self.assertTrue(plain.startswith("  "))
+        self.assertEqual(len(linked), len(plain))
+
+    def test_icon_keeps_header_aligned(self):
+        t = {"amount": -5.0, "postedAt": "2026-12-01",
+             "counterpartyName": "Sample Person"}
+        header = strip(txn_header(desc_w=40))
+        linked = strip(txn_line(t, desc_w=40, linked=True))
+        self.assertEqual(header.index("DATE"), linked.index("Dec 01, 2026"))
+        self.assertEqual(header.index("TO / FROM"),
+                         linked.index("Sample Person"))
+
     def test_header_and_rows_align(self):
         # every column starts at the same offset in the header and rows
         t = {"amount": -5.0, "postedAt": "2026-12-01",

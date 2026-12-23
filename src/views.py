@@ -6,7 +6,7 @@ from src.accounts import (acct_balance, acct_label, acct_tail, apply_order,
                           is_cash, is_credit)
 from src.formatting import fmt_bal
 from src.plaid import load_names
-from src import properties
+from src import links, properties
 from src.state import _link, _state, _state_lock, _ui, freshness
 from src.terminal import (BOLD, CYAN, DIM, GREEN, GREY, HIDE_CURSOR, HOME,
                       MAGENTA, RED, RESET, box, highlight, screen_size,
@@ -92,7 +92,7 @@ def account_section(W, data, name, base=0, empty_msg="no accounts"):
     return box(title, CYAN, rows, W), items
 
 
-def taxes_section(W, data):
+def taxes_section(W, data, linked):
     """TAXES box: tax-related transactions across all accounts, newest first."""
     matches = [(a, t) for a, txns in data for t in txns if is_tax_related(t)]
     matches.sort(key=lambda at: at[1].get("postedAt") or "", reverse=True)
@@ -101,10 +101,11 @@ def taxes_section(W, data):
     if not matches:
         return box(title, CYAN,
                    ["", f"{DIM}no tax transactions{RESET}", ""], W)
-    desc_w = max(16, W - 4 - DATE_W - CAT_W - 12 - 2 - 8 - 3)
+    desc_w = max(16, W - 4 - DATE_W - CAT_W - 12 - 2 - 8 - 3 - 2)
     body = [""]
-    for _, t in matches[:8]:
-        body.append(txn_line(t, desc_w))
+    for a, t in matches[:8]:
+        body.append(txn_line(t, desc_w,
+                             linked=(a.get("id"), t.get("id")) in linked))
     if len(matches) > 8:
         body.append(f"{DIM}… and {len(matches) - 8} more{RESET}")
     body.append("")
@@ -224,13 +225,13 @@ def list_view(W, H, cash, credit, properties_list):
             + ["", footer("↑/↓ select  ⏎ open  ←/→ tabs", refresh=True)])
 
 
-def taxes_view(W, cash, data):
+def taxes_view(W, cash, data, linked):
     return (top_bar(W, cash, None, _ui["page"]) + [""]
-            + taxes_section(W, data)
+            + taxes_section(W, data, linked)
             + ["", footer("←/→ tabs", refresh=True)])
 
 
-def detail_view(W, H, data):
+def detail_view(W, H, data, linked):
     """Transactions for the selected account, scrollable."""
     sel = min(max(_ui["sel"], 0), max(len(data) - 1, 0))
     acct, txns = data[sel]
@@ -247,12 +248,14 @@ def detail_view(W, H, data):
             f"{DIM}SHOWING{RESET} {GREY}{off + 1}-{end}{RESET}")
     right = f"{DIM}BALANCE{RESET} {GREEN}{BOLD}{fmt_bal(bal)}{RESET}"
     summary = spread(left, right, inner)
-    desc_w = max(16, W - 4 - DATE_W - CAT_W - 12 - 2 - 8 - 3)
+    desc_w = max(16, W - 4 - DATE_W - CAT_W - 12 - 2 - 8 - 3 - 2)
     body = ["", summary, "", txn_header(desc_w)]
     window = txns[off:end]
+    acct_id = acct.get("id")
     if window:
         for t in window:
-            body.append(txn_line(t, desc_w))
+            body.append(txn_line(t, desc_w,
+                                 linked=(acct_id, t.get("id")) in linked))
     else:
         body.append(f"{DIM}no transactions{RESET}")
     tail = acct_tail(acct)
@@ -262,7 +265,7 @@ def detail_view(W, H, data):
             + ["", footer("↑/↓ scroll  esc/← back", refresh=True)])
 
 
-def property_detail_view(W, H, prop, data):
+def property_detail_view(W, H, prop, data, linked):
     """Transactions matched to one property, across every account.
 
     A property carries regex patterns in .properties.json (e.g. an HOA's
@@ -284,13 +287,14 @@ def property_detail_view(W, H, prop, data):
     right = (f"{DIM}TOTAL{RESET} {GREEN if total >= 0 else GREY}{BOLD}"
              f"{sign}{abs(total):,.2f}{RESET}")
     summary = spread(left, right, inner)
-    desc_w = max(16, W - 4 - DATE_W - CAT_W - 12 - 2 - 8 - 3)
+    desc_w = max(16, W - 4 - DATE_W - CAT_W - 12 - 2 - 8 - 3 - 2)
     # the shared header: an inline copy once drifted a column from the
     # rows, so titles no longer sat above their values
     body = ["", summary, "", txn_header(desc_w)]
-    for _, t, category in matches[off:end]:
+    for acct, t, category in matches[off:end]:
         body.append(txn_line(dict(t, categoryData={"name": category or "—"}),
-                             desc_w))
+                             desc_w,
+                             linked=(acct.get("id"), t.get("id")) in linked))
     if not matches:
         body.append(f"{DIM}no matching transactions{RESET}")
     label = prop.get("label") or "Property"
@@ -321,6 +325,8 @@ def build_screen():
         data = [(dict(a, display_name=renames[a["id"]])
                  if a.get("id") in renames else a, txns)
                 for a, txns in data]
+    # transfers between accounts: both sides flagged, once per frame
+    linked = links.link_map(data)
     cash = apply_order([d for d in data if is_cash(d[0])])
     credit = apply_order([d for d in data if is_credit(d[0])])
     props = properties.load()
@@ -333,16 +339,17 @@ def build_screen():
     if _ui["page"] == "connect":
         return connect_view(W, data)
     if _ui["page"] == "taxes":
-        return taxes_view(W, cash, data)
+        return taxes_view(W, cash, data, linked)
     if _ui["view"] == "detail":
         # the selection spans accounts first, then properties: route the
         # detail view by where the selection sits
         n = len(cash) + len(credit)
         if _ui["sel"] < n:
             if n:
-                return detail_view(W, H, cash + credit)
+                return detail_view(W, H, cash + credit, linked)
         elif _ui["sel"] - n < len(props):
-            return property_detail_view(W, H, props[_ui["sel"] - n], data)
+            return property_detail_view(W, H, props[_ui["sel"] - n], data,
+                                        linked)
     return list_view(W, H, cash, credit, props)
 
 
