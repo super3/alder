@@ -19,6 +19,21 @@ class TestTaxMatching(unittest.TestCase):
             {"categoryData": {"name": "Transfer"},
              "counterpartyName": "Sample Bank"}))
 
+    def test_substring_false_positives_do_not_match(self):
+        # 'taxi' contains 'tax' but is not tax-related
+        self.assertFalse(is_tax_related(
+            {"counterpartyName": "Yellow Taxi Cab"}))
+        # 'first' contains 'irs' but is not tax-related
+        self.assertFalse(is_tax_related(
+            {"counterpartyName": "FIRST NATIONAL BANK"}))
+
+    def test_word_boundaries_still_match(self):
+        self.assertTrue(is_tax_related(
+            {"counterpartyName": "TAX COLLECTOR"}))
+        self.assertTrue(is_tax_related(
+            {"categoryData": {"name": "Taxes"}}))
+        self.assertTrue(is_tax_related({"note": "sales tax"}))
+
 
 class TestToFromColumn(unittest.TestCase):
     def test_outgoing_shows_to_arrow(self):

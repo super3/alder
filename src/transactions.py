@@ -1,5 +1,7 @@
 """Transaction rows: category resolution, rendering, and tax matching."""
 
+import re
+
 from src.formatting import date_str
 from src.terminal import BOLD, CYAN, DIM, GREEN, GREY, RESET, YELLOW
 
@@ -40,11 +42,16 @@ def txn_header(desc_w=25, cat_w=CAT_W):
             f"{'CATEGORY':<{cat_w}}{'AMOUNT':>12}  {'STATUS':<8}{RESET}")
 
 
+_TAX_RE = re.compile(r"\b(?:tax|taxes|irs)\b")
+
+
 def is_tax_related(t):
-    """True when a transaction looks tax-related (category or counterparty)."""
+    """True when a transaction looks tax-related (category or counterparty).
+
+    Uses word boundaries so unrelated words like 'taxi' or 'first' don't match.
+    """
     cat = txn_category(t).lower()
     cp = " ".join(str(t.get(k) or "") for k in
                   ("counterpartyName", "counterpartyNickname", "note",
                    "bankDescription", "merchant_name")).lower()
-    return ("tax" in cat or "irs" in cat
-            or "tax" in cp or "irs" in cp)
+    return bool(_TAX_RE.search(cat) or _TAX_RE.search(cp))
