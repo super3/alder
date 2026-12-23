@@ -3,10 +3,14 @@
 
 import io
 import contextlib
+import json
+import tempfile
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
+import src.accounts as accounts
 from src import properties
 from src import state
 from src import views
@@ -118,6 +122,49 @@ class TestViews(unittest.TestCase):
         text = "\n".join(strip(l) for l in lines)
         self.assertIn("Mercury Checking", text)  # nothing scrolled away
 
+    def test_renames_apply_at_render_time(self):
+        # .plaid_names.json edits must show on the next redraw, without
+        # waiting for a fetch (the account's baked-in display_name is stale)
+        stale = dict(SAMPLE_ACCT, id="acct-9", nickname="Old Name",
+                     display_name="Stale Baked-In")
+        set_state(data=[(stale, [])], fetched_at=time.time())
+        with mock.patch.object(views, "load_names",
+                               return_value={"acct-9": "Fresh Name"}):
+            text = "\n".join(strip(l) for l in views.build_screen())
+        self.assertIn("Fresh Name", text)
+        self.assertNotIn("Stale Baked-In", text)
+
+    def test_rename_absent_keeps_baked_in_display_name(self):
+        # when the id is not in the names file, the fetch-time value stands
+        renamed = dict(SAMPLE_ACCT, id="acct-8", nickname="x",
+                       display_name="Baked In")
+        set_state(data=[(renamed, [])], fetched_at=time.time())
+        with mock.patch.object(views, "load_names", return_value={}):
+            text = "\n".join(strip(l) for l in views.build_screen())
+        self.assertIn("Baked In", text)
+
+    def test_order_file_pins_accounts_to_the_top(self):
+        # .account_order.json moves listed accounts to the front of their
+        # category, whatever order the providers returned them in
+        cc1 = dict(SAMPLE_ACCT, id="cc-1", nickname="Alpha 1",
+                   kind="credit", currentBalance=500.0)
+        cc2 = dict(SAMPLE_ACCT, id="cc-2", nickname="Beta 2",
+                   kind="credit", currentBalance=200.0)
+        sav = dict(SAMPLE_ACCT, id="sav-1", nickname="Savings 4242")
+        set_state(data=sample_data() + [(cc1, []), (cc2, []), (sav, [])],
+                  fetched_at=time.time())
+        with tempfile.TemporaryDirectory() as tmp:
+            order_file = Path(tmp) / ".account_order.json"
+            order_file.write_text(json.dumps(["cc-2", "sav-1"]))
+            with mock.patch.object(accounts, "ORDER_FILE", order_file):
+                lines = views.build_screen()
+        text = "\n".join(strip(l) for l in lines)
+        # pinned savings leads CASH; pinned card leads CREDIT CARDS
+        self.assertLess(text.index("Mercury Savings"),
+                        text.index("Mercury Checking"))
+        self.assertLess(text.index("Mercury Beta"),
+                        text.index("Mercury Alpha"))
+
     def test_real_estate_hidden_when_none_tracked(self):
         # setUp patches load to []: the section stays out of the way
         set_state(data=sample_data(), fetched_at=time.time())
@@ -159,6 +206,70 @@ class TestViews(unittest.TestCase):
         self.assertIn("TRANSACTIONS", text)
         self.assertIn("TEST MERCHANT", text)
         self.assertIn("-50.00", text)
+
+    def test_property_detail_shows_matched_transactions(self):
+        # a property with a categorized pattern; one account holding a
+        # matching txn — the category label takes the category column
+        prop = {"label": "Primary home", "address": "123 Sample St",
+                "patterns": [{"match": "TEST MERCHANT",
+                              "category": "HOA fee"}]}
+        txn = dict(SAMPLE_TXN, status="pending")
+        with mock.patch.object(properties, "load", return_value=[prop]):
+            set_state(data=[(SAMPLE_ACCT, [txn])], fetched_at=time.time())
+            state._ui["sel"] = 1  # the property row, past the one account
+            state._ui["view"] = "detail"
+            lines = views.build_screen()
+        self.assert_rows_fit(lines)
+        text = "\n".join(strip(l) for l in lines)
+        self.assertIn("PROPERTY · Primary home · TRANSACTIONS", text)
+        self.assertIn("MATCHED TRANSACTIONS", text)
+        self.assertIn("TEST MERCHANT", text)
+        self.assertIn("HOA fee", text)   # the pattern's category label
+        self.assertIn("pending", text)
+        self.assertIn("-50.00", text)
+        self.assertIn("TOTAL", text)
+
+    def test_property_detail_header_aligns_with_rows(self):
+        # an inline header once drifted a column from the rows; the
+        # shared txn_header keeps titles above their values
+        prop = {"label": "Primary home", "address": "123 Sample St",
+                "patterns": [{"match": "TEST MERCHANT", "category": "HOA fee"}]}
+        with mock.patch.object(properties, "load", return_value=[prop]):
+            set_state(data=[(SAMPLE_ACCT, [SAMPLE_TXN])],
+                      fetched_at=time.time())
+            state._ui["sel"] = 1
+            state._ui["view"] = "detail"
+            lines = [strip(l) for l in views.build_screen()]
+        header = next(l for l in lines if "TO / FROM" in l)
+        row = next(l for l in lines if "TEST MERCHANT" in l)
+        self.assertEqual(header.index("TO / FROM"),
+                         row.index("TEST MERCHANT"))
+        self.assertEqual(header.index("CATEGORY"), row.index("HOA fee"))
+        self.assertEqual(header.index("DATE"), row.index("Dec 01, 2026"))
+
+    def test_property_detail_empty_when_nothing_matches(self):
+        prop = {"label": "Rental", "address": "9 Elsewhere Rd",
+                "patterns": ["Sample Heights HOA"]}
+        with mock.patch.object(properties, "load", return_value=[prop]):
+            set_state(data=sample_data(), fetched_at=time.time())
+            state._ui["sel"] = 1
+            state._ui["view"] = "detail"
+            lines = views.build_screen()
+        text = "\n".join(strip(l) for l in lines)
+        self.assertIn("PROPERTY · Rental", text)
+        self.assertIn("no matching transactions", text)
+
+    def test_detail_routes_by_selection_not_just_view_flag(self):
+        # sel on an account with properties present still shows the account
+        prop = {"label": "Primary home", "address": "123 Sample St",
+                "patterns": ["TEST MERCHANT"]}
+        with mock.patch.object(properties, "load", return_value=[prop]):
+            set_state(data=sample_data(), fetched_at=time.time())
+            state._ui["view"] = "detail"  # sel 0 = the account
+            lines = views.build_screen()
+        text = "\n".join(strip(l) for l in lines)
+        self.assertIn("ACCOUNT ·", text)
+        self.assertNotIn("PROPERTY ·", text)
 
     def test_loading_state(self):
         set_state(data=None, error=None)
@@ -257,7 +368,7 @@ class TestViews(unittest.TestCase):
         self.assertNotIn("\u203a", cash_part)   # marker left the CASH box
         self.assertIn("\u203a", credit_part)    # and landed in CREDIT
         # cards carry the same data-freshness readout as checking accounts
-        self.assertIn("0s ago", credit_part)  # fetched just now
+        self.assertIn("1m ago", credit_part)  # the readout starts at 1m
 
     def test_sel_clamped_past_navigable_accounts(self):
         loan = dict(SAMPLE_ACCT, id="loan-1", nickname="Student Loan 7777",

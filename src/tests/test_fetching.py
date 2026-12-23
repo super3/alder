@@ -2,6 +2,7 @@
 """Tests for fetching.py: the background data fetch cycle."""
 
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -29,6 +30,11 @@ class TestFetchLoop(unittest.TestCase):
     def setUp(self):
         set_state(data=None, error=None, fetched_at=None)
         self.cache_file = cache_to_tmp(self)
+        # never touch the live Plaid API from these tests: a real fetch
+        # here burns the account's rate limit and makes runs flaky
+        cfg = mock.patch.object(plaid, "configured", return_value=False)
+        cfg.start()
+        self.addCleanup(cfg.stop)
 
     def tearDown(self):
         set_state(data=None, error=None, fetched_at=None)
@@ -106,7 +112,36 @@ class TestFetchLoopPlaid(unittest.TestCase):
         self.assertEqual(data[1][0]["kind"], "credit")
         self.assertEqual(data[1][1], [txn])
 
-    def test_plaid_failure_does_not_kill_mercury(self):
+    def test_plaid_failure_keeps_last_known_accounts(self):
+        # the previous good snapshot (e.g. from the startup cache) holds
+        # the Plaid card; a failing Plaid fetch must not silently drop it
+        cc = {"id": "p1", "provider": "Plaid", "kind": "credit",
+              "nickname": "Credit Card", "availableBalance": 3800.0}
+        old_fetched = time.time() - 120
+        set_state(data=[(SAMPLE_ACCT, []), (cc, [])],
+                  error=None, fetched_at=old_fetched)
+        with mock.patch.object(mercury, "accounts", return_value=[SAMPLE_ACCT]), \
+             mock.patch.object(mercury, "transactions", return_value=[]), \
+             mock.patch.object(plaid, "configured", return_value=True), \
+             mock.patch.object(plaid, "normalized_accounts",
+                               side_effect=RuntimeError("plaid down")):
+            stop = FakeStop()
+            fetching.fetch_loop(stop)
+        with state._state_lock:
+            data = state._state["data"]
+            error = state._state["error"]
+            fetched = state._state["fetched_at"]
+        # the card survives, the error is surfaced, and the age readout
+        # still points at the last fully good fetch
+        self.assertEqual(len(data), 2)
+        self.assertIn("plaid down", error or "")
+        self.assertEqual(fetched, old_fetched)
+        self.assertEqual(stop.wait_time, 30)  # retry soon, not in an hour
+        # the degraded cycle never overwrites the last good cache
+        self.assertIsNone(localcache.load())
+
+    def test_plaid_failure_without_history_degrades_with_error(self):
+        # nothing to fall back on: mercury-only data plus a visible error
         with mock.patch.object(mercury, "accounts", return_value=[SAMPLE_ACCT]), \
              mock.patch.object(mercury, "transactions", return_value=[]), \
              mock.patch.object(plaid, "configured", return_value=True), \
@@ -115,8 +150,8 @@ class TestFetchLoopPlaid(unittest.TestCase):
             fetching.fetch_loop(FakeStop())
         with state._state_lock:
             data, error = state._state["data"], state._state["error"]
-        self.assertIsNone(error)
-        self.assertEqual(len(data), 1)
+        self.assertEqual(len(data), 1)  # mercury still shows
+        self.assertIn("plaid down", error or "")
 
 
 if __name__ == "__main__":

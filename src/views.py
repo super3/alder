@@ -2,8 +2,10 @@
 
 import sys
 
-from src.accounts import acct_balance, acct_label, acct_tail, is_cash, is_credit
+from src.accounts import (acct_balance, acct_label, acct_tail, apply_order,
+                          is_cash, is_credit)
 from src.formatting import fmt_bal
+from src.plaid import load_names
 from src import properties
 from src.state import _link, _state, _state_lock, _ui, freshness
 from src.terminal import (BOLD, CYAN, DIM, GREEN, GREY, HIDE_CURSOR, HOME,
@@ -99,7 +101,7 @@ def taxes_section(W, data):
     if not matches:
         return box(title, CYAN,
                    ["", f"{DIM}no tax transactions{RESET}", ""], W)
-    desc_w = max(16, W - 4 - DATE_W - CAT_W - 14 - 2 - 10)
+    desc_w = max(16, W - 4 - DATE_W - CAT_W - 12 - 2 - 8 - 3)
     body = [""]
     for _, t in matches[:8]:
         body.append(txn_line(t, desc_w))
@@ -245,7 +247,7 @@ def detail_view(W, H, data):
             f"{DIM}SHOWING{RESET} {GREY}{off + 1}-{end}{RESET}")
     right = f"{DIM}BALANCE{RESET} {GREEN}{BOLD}{fmt_bal(bal)}{RESET}"
     summary = spread(left, right, inner)
-    desc_w = max(16, W - 4 - DATE_W - CAT_W - 14 - 2 - 10)
+    desc_w = max(16, W - 4 - DATE_W - CAT_W - 12 - 2 - 8 - 3)
     body = ["", summary, "", txn_header(desc_w)]
     window = txns[off:end]
     if window:
@@ -255,6 +257,44 @@ def detail_view(W, H, data):
         body.append(f"{DIM}no transactions{RESET}")
     tail = acct_tail(acct)
     title = f"ACCOUNT · {acct_label(acct)}" + (f" {tail}" if tail else "") + " · TRANSACTIONS"
+    return (top_bar(W, data, None, _ui["page"]) + [""]
+            + box(title, MAGENTA, body, W)
+            + ["", footer("↑/↓ scroll  esc/← back", refresh=True)])
+
+
+def property_detail_view(W, H, prop, data):
+    """Transactions matched to one property, across every account.
+
+    A property carries regex patterns in .properties.json (e.g. an HOA's
+    name); every transaction whose description matches one of them shows
+    up here, newest first, with the pattern's category label (HOA fee,
+    insurance, …) in the category column.
+    """
+    matches = properties.matched_txns(prop, data)
+    # same row budget as detail_view: topbar, blanks, borders, summary, header
+    max_rows = max(H - 10, 3)
+    off = max(0, min(_ui["offset"], max(len(matches) - max_rows, 0)))
+    _ui["offset"] = off
+    end = min(off + max_rows, len(matches))
+    inner = W - 4
+    left = (f"{DIM}MATCHED TRANSACTIONS{RESET} {GREY}{len(matches)}{RESET}   "
+            f"{DIM}SHOWING{RESET} {GREY}{off + 1}-{end}{RESET}")
+    total = sum(t.get("amount") or 0 for _, t, _ in matches)
+    sign = "+" if total >= 0 else "-"
+    right = (f"{DIM}TOTAL{RESET} {GREEN if total >= 0 else GREY}{BOLD}"
+             f"{sign}{abs(total):,.2f}{RESET}")
+    summary = spread(left, right, inner)
+    desc_w = max(16, W - 4 - DATE_W - CAT_W - 12 - 2 - 8 - 3)
+    # the shared header: an inline copy once drifted a column from the
+    # rows, so titles no longer sat above their values
+    body = ["", summary, "", txn_header(desc_w)]
+    for _, t, category in matches[off:end]:
+        body.append(txn_line(dict(t, categoryData={"name": category or "—"}),
+                             desc_w))
+    if not matches:
+        body.append(f"{DIM}no matching transactions{RESET}")
+    label = prop.get("label") or "Property"
+    title = f"PROPERTY · {label} · TRANSACTIONS"
     return (top_bar(W, data, None, _ui["page"]) + [""]
             + box(title, MAGENTA, body, W)
             + ["", footer("↑/↓ scroll  esc/← back", refresh=True)])
@@ -274,8 +314,15 @@ def build_screen():
         color = RED if error != "loading\u2026" else DIM
         return (top_bar(W, data, error) + [""]
                 + box(title, color, ["", f"{error[:W - 8]}", ""], W))
-    cash = [d for d in data if is_cash(d[0])]
-    credit = [d for d in data if is_credit(d[0])]
+    # local renames apply at render time so .plaid_names.json edits show
+    # up on the next redraw instead of the next fetch (up to an hour away)
+    renames = load_names()
+    if renames:
+        data = [(dict(a, display_name=renames[a["id"]])
+                 if a.get("id") in renames else a, txns)
+                for a, txns in data]
+    cash = apply_order([d for d in data if is_cash(d[0])])
+    credit = apply_order([d for d in data if is_credit(d[0])])
     props = properties.load()
     # selection spans CASH, CREDIT, then tracked properties; hidden kinds
     # (loans, investments) are not navigable at all
@@ -287,8 +334,15 @@ def build_screen():
         return connect_view(W, data)
     if _ui["page"] == "taxes":
         return taxes_view(W, cash, data)
-    if _ui["view"] == "detail" and (cash or credit):
-        return detail_view(W, H, cash + credit)
+    if _ui["view"] == "detail":
+        # the selection spans accounts first, then properties: route the
+        # detail view by where the selection sits
+        n = len(cash) + len(credit)
+        if _ui["sel"] < n:
+            if n:
+                return detail_view(W, H, cash + credit)
+        elif _ui["sel"] - n < len(props):
+            return property_detail_view(W, H, props[_ui["sel"] - n], data)
     return list_view(W, H, cash, credit, props)
 
 

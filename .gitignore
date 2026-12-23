@@ -39,5 +39,8 @@ coverage/
 # Local account renames (Plaid account ids -> display names)
 .plaid_names.json
 
+# Local account order (pinned account ids, shown first in their category)
+.account_order.json
+
 # Hand-entered real estate (personal data)
 .properties.json

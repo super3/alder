@@ -1,4 +1,35 @@
-"""Account model: classification, labels, and the balance to display."""
+"""Account model: classification, labels, balances, and local ordering."""
+
+import json
+
+from src.paths import app_root
+
+ORDER_FILE = app_root() / ".account_order.json"
+
+
+def load_order():
+    """Account IDs in preferred order; [] when missing/unusable.
+
+    .account_order.json holds a JSON list of account ids. Listed
+    accounts come first within their category (CASH / CREDIT CARDS),
+    in file order; unlisted accounts keep their fetch order after them.
+    """
+    try:
+        data = json.loads(ORDER_FILE.read_text())
+    except (OSError, ValueError):
+        return []
+    if not isinstance(data, list):
+        return []
+    return [x for x in data if isinstance(x, str) and x.strip()]
+
+
+def apply_order(items):
+    """Stable-sort (account, txns) pairs so preferred ids come first."""
+    order = load_order()
+    if not order:
+        return items
+    rank = {aid: i for i, aid in enumerate(order)}
+    return sorted(items, key=lambda at: rank.get(at[0].get("id"), len(rank)))
 
 
 def is_credit(acct):

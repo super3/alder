@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
-"""Tests for accounts.py: classification, labels, balances."""
+"""Tests for accounts.py: classification, labels, balances, ordering."""
 
+import json
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
-from src.accounts import acct_balance, acct_label, acct_tail, is_cash, is_credit
+import src.accounts as accounts
+from src.accounts import (acct_balance, acct_label, acct_tail, apply_order,
+                          is_cash, is_credit, load_order)
 from src.tests.support import SAMPLE_ACCT
 
 
@@ -39,6 +45,59 @@ class TestBalance(unittest.TestCase):
         no_avail = {"kind": "checking", "availableBalance": None,
                     "currentBalance": 200.0}
         self.assertEqual(acct_balance(no_avail), 200.0)
+
+
+class TestOrder(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.order_file = Path(self.tmp.name) / ".account_order.json"
+        patcher = mock.patch.object(accounts, "ORDER_FILE", self.order_file)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_missing_file_is_empty_order(self):
+        self.assertEqual(load_order(), [])
+        self.assertEqual(apply_order([]), [])
+
+    def test_invalid_json_is_empty_order(self):
+        self.order_file.write_text("not json")
+        self.assertEqual(load_order(), [])
+
+    def test_non_list_is_empty_order(self):
+        self.order_file.write_text(json.dumps({"a": 1}))
+        self.assertEqual(load_order(), [])
+
+    def test_non_string_entries_are_dropped(self):
+        self.order_file.write_text(json.dumps(["a", 3, None, "", "b"]))
+        self.assertEqual(load_order(), ["a", "b"])
+
+    def test_listed_accounts_come_first_in_file_order(self):
+        a = (dict(SAMPLE_ACCT, id="a"), [])
+        b = (dict(SAMPLE_ACCT, id="b"), [])
+        c = (dict(SAMPLE_ACCT, id="c"), [])
+        self.order_file.write_text(json.dumps(["c", "a"]))
+        out = apply_order([a, b, c])
+        self.assertEqual([acct["id"] for acct, _ in out], ["c", "a", "b"])
+
+    def test_unlisted_keep_fetch_order(self):
+        a = (dict(SAMPLE_ACCT, id="a"), [])
+        b = (dict(SAMPLE_ACCT, id="b"), [])
+        c = (dict(SAMPLE_ACCT, id="c"), [])
+        self.order_file.write_text(json.dumps(["b"]))
+        out = apply_order([a, b, c])
+        self.assertEqual([acct["id"] for acct, _ in out], ["b", "a", "c"])
+
+    def test_empty_order_file_returns_items_unchanged(self):
+        a = (dict(SAMPLE_ACCT, id="a"), [])
+        b = (dict(SAMPLE_ACCT, id="b"), [])
+        self.order_file.write_text("[]")
+        self.assertEqual(apply_order([a, b]), [a, b])
+
+    def test_unknown_id_in_order_is_harmless(self):
+        a = (dict(SAMPLE_ACCT, id="a"), [])
+        self.order_file.write_text(json.dumps(["nope"]))
+        self.assertEqual(apply_order([a]), [a])
 
 
 class TestClassification(unittest.TestCase):

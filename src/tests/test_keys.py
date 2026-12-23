@@ -72,12 +72,13 @@ class TestKeys(unittest.TestCase):
             self.press("\x1b", [b"[", b"B"])  # down at the very bottom
             self.assertEqual(state._ui["scroll"], 1)
 
-    def test_enter_on_property_does_not_open_detail(self):
+    def test_enter_on_property_opens_detail(self):
         with mock.patch.object(properties, "load",
                                return_value=[{"address": "123 Sample St"}]):
             state._ui["sel"] = 1  # the property row, past the one account
             self.press("\r", [], readable=False)
-            self.assertEqual(state._ui["view"], "list")
+            self.assertEqual(state._ui["view"], "detail")
+            self.assertEqual(state._ui["offset"], 0)
 
     def test_page_switch_resets_list_scroll(self):
         state._ui["list_off"] = 4

@@ -29,9 +29,10 @@ def cycle_page(delta):
 
 
 def freshness():
-    """'27s ago' / '14m ago' / '3h ago' / '5d ago' since the last
-    successful fetch; '—' before the first. The local cache can be old,
-    so every age bucket gets a unit that keeps it readable.
+    """'1m ago' / '14m ago' / '3h ago' / '5d ago' since the last
+    successful fetch; '—' before the first. The readout starts at 1m and
+    never counts seconds up — a ticking seconds counter is distracting.
+    The local cache can be old, so every age bucket gets a readable unit.
     """
     with _state_lock:
         fetched_at = _state["fetched_at"]
@@ -39,7 +40,7 @@ def freshness():
         return "—"
     secs = max(int(time.time() - fetched_at), 0)
     if secs < 60:
-        return f"{secs}s ago"
+        return "1m ago"
     if secs < 3600:
         return f"{secs // 60}m ago"
     if secs < 86400:

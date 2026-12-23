@@ -36,25 +36,49 @@ class TestTaxMatching(unittest.TestCase):
 
 
 class TestToFromColumn(unittest.TestCase):
-    def test_outgoing_shows_to_arrow(self):
+    def test_outgoing_name_starts_at_column_start(self):
+        # no arrow glyph: it pushed the name off the column start, out of
+        # alignment with the TO / FROM header; direction is the amount sign
         t = {"amount": -580.72,
              "counterpartyName": "Sample Health Clinic",
              "counterpartyNickname": "Sample Physiotherapy"}
         line = strip(txn_line(t, desc_w=40))
-        self.assertIn("→ Sample Physiotherapy", line)
+        self.assertIn("Sample Physiotherapy", line)
+        self.assertNotIn("→", line)
+        self.assertIn("-580.72", line)  # direction lives in the amount
 
-    def test_incoming_shows_from_arrow(self):
+    def test_incoming_name_starts_at_column_start(self):
         t = {"amount": 10000.0, "counterpartyName": "Sample Person"}
         line = strip(txn_line(t, desc_w=40))
-        self.assertIn("← Sample Person", line)
+        self.assertIn("Sample Person", line)
+        self.assertNotIn("←", line)
+        self.assertIn("+10,000.00", line)
 
     def test_name_fallback_chain(self):
         # no nickname -> official name; no counterparty -> bank description
         t1 = {"amount": -5.0, "counterpartyName": "Sample Person"}
-        self.assertIn("→ Sample Person", strip(txn_line(t1, desc_w=40)))
+        self.assertIn("Sample Person", strip(txn_line(t1, desc_w=40)))
         t2 = {"amount": 0.01, "bankDescription": "November interest payment"}
-        self.assertIn("← November interest payment",
+        self.assertIn("November interest payment",
                       strip(txn_line(t2, desc_w=40)))
+
+    def test_columns_never_touch(self):
+        # a description that exactly fills its column still leaves the
+        # separator before the category — fields must not merge
+        t = {"amount": -5.0, "counterpartyName": "X" * 40}
+        line = strip(txn_line(t, desc_w=20))
+        self.assertIn("X" * 20 + " ", line)
+
+    def test_header_and_rows_align(self):
+        # every column starts at the same offset in the header and rows
+        t = {"amount": -5.0, "postedAt": "2026-12-01",
+             "counterpartyName": "Sample Person",
+             "categoryData": {"name": "Medical"}}
+        header = strip(txn_header(desc_w=40))
+        row = strip(txn_line(t, desc_w=40))
+        self.assertEqual(header.index("DATE"), row.index("Dec 01, 2026"))
+        self.assertEqual(header.index("TO / FROM"), row.index("Sample Person"))
+        self.assertEqual(header.index("CATEGORY"), row.index("Medical"))
 
     def test_long_names_truncate_to_column(self):
         t = {"amount": -5.0,

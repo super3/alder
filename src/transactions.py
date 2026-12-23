@@ -20,26 +20,29 @@ def txn_category(t):
 def txn_line(t, desc_w=25, cat_w=CAT_W):
     iso = t.get("postedAt") or t.get("createdAt", "")
     amt = t.get("amount") or 0
-    # To/From: counterparty (nickname preferred), arrow shows direction
+    # To/From: counterparty (nickname preferred). Direction lives in the
+    # amount's sign and color — a leading arrow glyph pushed the name off
+    # the column start, out of alignment with the TO / FROM header.
     cp = (t.get("counterpartyNickname") or t.get("counterpartyName")
           or t.get("merchant_name") or t.get("bankDescription")
           or t.get("note") or "")
-    desc = (f"{'→ ' if amt < 0 else '← '}{cp}")[:desc_w]
+    desc = cp[:desc_w]
     cat = txn_category(t)[:cat_w]
     amt_str = f"{'-' if amt < 0 else '+'}{abs(amt):,.2f}"
     amt_color = GREEN if amt >= 0 else GREY
     status = t.get("status", "?")
     status_color = GREEN if status in ("sent", "posted", "completed") else YELLOW
-    return (f"{date_str(iso):<{DATE_W}}"
-            f"{GREY}{desc:<{desc_w}}{RESET}"
-            f"{CYAN}{cat:<{cat_w}}{RESET}"
+    # explicit separator between every column: without one, a description
+    # that fills its column ran straight into the next field
+    return (f"{date_str(iso):<{DATE_W}} {GREY}{desc:<{desc_w}}{RESET}"
+            f" {CYAN}{cat:<{cat_w}}{RESET} "
             f"{amt_color}{amt_str:>12}{RESET}  "
             f"{status_color}{status:<8}{RESET}")
 
 
 def txn_header(desc_w=25, cat_w=CAT_W):
-    return (f"{DIM}{BOLD}{'DATE':<{DATE_W}}{'TO / FROM':<{desc_w}}"
-            f"{'CATEGORY':<{cat_w}}{'AMOUNT':>12}  {'STATUS':<8}{RESET}")
+    return (f"{DIM}{BOLD}{'DATE':<{DATE_W}} {'TO / FROM':<{desc_w}} "
+            f"{'CATEGORY':<{cat_w}} {'AMOUNT':>12}  {'STATUS':<8}{RESET}")
 
 
 _TAX_RE = re.compile(r"\b(?:tax|taxes|irs)\b")

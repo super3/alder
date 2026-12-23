@@ -15,7 +15,8 @@ class TestFreshness(unittest.TestCase):
 
     def test_age_buckets(self):
         now = time.time()
-        cases = [(now - 30, "30s ago"),
+        cases = [(now - 5, "1m ago"),     # the readout starts at 1m,
+                 (now - 30, "1m ago"),    # never counting seconds up
                  (now - 300, "5m ago"),
                  (now - 7200, "2h ago"),
                  (now - 5 * 86400, "5d ago")]
@@ -23,10 +24,10 @@ class TestFreshness(unittest.TestCase):
             with mock.patch.dict(state._state, {"fetched_at": ts}):
                 self.assertEqual(state.freshness(), expected)
 
-    def test_future_clock_reads_as_zero_seconds(self):
+    def test_future_clock_clamps_to_the_one_minute_floor(self):
         with mock.patch.dict(state._state,
                              {"fetched_at": time.time() + 60}):
-            self.assertEqual(state.freshness(), "0s ago")
+            self.assertEqual(state.freshness(), "1m ago")
 
 
 if __name__ == "__main__":

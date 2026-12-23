@@ -64,8 +64,8 @@ def _activate():
             data = _state["data"] or []
         accounts = sum(1 for d in data
                        if is_cash(d[0]) or is_credit(d[0]))
-        if _ui["sel"] < accounts:
-            # real-estate rows are inert: only accounts open a detail view
+        if _ui["sel"] < accounts + len(properties.load()):
+            # accounts and real-estate rows both open a detail view
             _ui["view"] = "detail"
             _ui["offset"] = 0
 
