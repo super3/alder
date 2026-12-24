@@ -101,3 +101,25 @@ def matched_txns(prop, data):
                 out.append((acct, t, category))
     out.sort(key=lambda pair: pair[1].get("postedAt") or "", reverse=True)
     return out
+
+
+def monthly_balance(prop, data):
+    """Average net per month across the months with activity, else None.
+
+    Rent in, costs out: a rental reads positive, an owner-occupied home
+    negative. Returns None when nothing matches so the caller can skip
+    the figure rather than show a misleading zero.
+    """
+    matches = matched_txns(prop, data)
+    if not matches:
+        return None
+    months = set()
+    total = 0.0
+    for _acct, t, _cat in matches:
+        total += t.get("amount") or 0
+        month = (t.get("postedAt") or t.get("createdAt") or "")[:7]
+        if month:
+            months.add(month)
+    if not months:
+        return None
+    return total / len(months)

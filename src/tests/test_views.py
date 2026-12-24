@@ -72,6 +72,33 @@ class TestViews(unittest.TestCase):
         self.assertIn("$412,000", text)
         self.assertIn("9 Elsewhere Rd", text)
 
+    def test_list_view_shows_monthly_balance(self):
+        # each property row carries its monthly balance: rent in, costs
+        # out — a rental reads positive, an owner-occupied home negative
+        acct = dict(SAMPLE_ACCT, id="acct-a")
+        txns = [
+            {"amount": 2799.0, "postedAt": "2026-11-05", "status": "posted",
+             "bankDescription": "Sample Rent"},
+            {"amount": 2799.0, "postedAt": "2026-12-05", "status": "posted",
+             "bankDescription": "Sample Rent"},
+            {"amount": -449.13, "postedAt": "2026-12-05", "status": "posted",
+             "bankDescription": "Sample Heights HOA"},
+        ]
+        set_state(data=[(acct, txns)], fetched_at=time.time())
+        props = [
+            {"label": "Rental", "address": "123 Sample St",
+             "patterns": [{"match": "Sample Rent", "category": "Rent"}]},
+            {"label": "Primary home", "address": "456 Sample St",
+             "patterns": [{"match": "Sample Heights HOA"}]},
+        ]
+        with mock.patch.object(properties, "load", return_value=props):
+            lines = views.build_screen()
+        text = "\n".join(strip(l) for l in lines)
+        self.assertIn("REAL ESTATE (2)", text)
+        self.assertIn("+$2,799.00/mo", text)  # rental: positive
+        self.assertIn("-$449.13/mo", text)    # primary home: negative
+        self.assert_rows_fit(lines)
+
     def test_selection_scrolls_real_estate_into_view(self):
         # small screen: moving the selection onto the last property must
         # scroll it into view — ↓ walks from the accounts onto the real

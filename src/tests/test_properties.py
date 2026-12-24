@@ -146,5 +146,49 @@ class TestMatchedCategory(unittest.TestCase):
         self.assertIsNone(properties.matched_category("Publix", self.PROP))
 
 
+class TestMonthlyBalance(unittest.TestCase):
+    PROP = {"address": "1 Sample St",
+            "patterns": [{"match": "Sample Heights HOA", "category": "HOA fee"}]}
+
+    def test_owner_occupied_reads_negative(self):
+        # HOA paid monthly: the average nets out to the monthly cost
+        data = [({"id": "a"}, [
+            {"postedAt": "2026-10-05", "amount": -449.13,
+             "bankDescription": "Sample Heights HOA"},
+            {"postedAt": "2026-11-05", "amount": -449.13,
+             "bankDescription": "Sample Heights HOA"},
+            {"postedAt": "2026-12-05", "amount": -449.13,
+             "bankDescription": "Sample Heights HOA"},
+        ])]
+        self.assertAlmostEqual(properties.monthly_balance(self.PROP, data),
+                               -449.13)
+
+    def test_rental_reads_positive(self):
+        prop = {"address": "1 Sample St",
+                "patterns": [{"match": "Sample Rent", "category": "Rent"}]}
+        data = [({"id": "a"}, [
+            {"postedAt": "2026-11-05", "amount": 2799.0,
+             "bankDescription": "Sample Rent"},
+            {"postedAt": "2026-12-05", "amount": 2799.0,
+             "bankDescription": "Sample Rent"},
+        ])]
+        self.assertEqual(properties.monthly_balance(prop, data), 2799.0)
+
+    def test_averages_over_months_with_activity(self):
+        prop = {"address": "1 Sample St", "patterns": ["Sample Rent"]}
+        data = [({"id": "a"}, [
+            {"postedAt": "2026-10-05", "amount": 2000.0,
+             "bankDescription": "Sample Rent"},
+            {"postedAt": "2026-11-05", "amount": 1000.0,
+             "bankDescription": "Sample Rent"},
+        ])]
+        self.assertEqual(properties.monthly_balance(prop, data), 1500.0)
+
+    def test_no_match_returns_none(self):
+        data = [({"id": "a"}, [{"postedAt": "2026-10-05", "amount": 100.0,
+                                "bankDescription": "Publix"}])]
+        self.assertIsNone(properties.monthly_balance(self.PROP, data))
+
+
 if __name__ == "__main__":
     unittest.main()

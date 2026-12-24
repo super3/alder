@@ -141,7 +141,7 @@ def linking_view(W, data):
             + ["", footer(hint)])
 
 
-def real_estate_section(W, properties_list, base=0):
+def real_estate_section(W, properties_list, base=0, data=None):
     """REAL ESTATE box: hand-entered properties, in file order.
 
     Property rows take part in list selection (`base` is the number of
@@ -161,9 +161,17 @@ def real_estate_section(W, properties_list, base=0):
         selected = base + i == sel
         mark = f"{CYAN}{BOLD}›{RESET}" if selected else " "
         addr = f"{MAGENTA}{BOLD if selected else ''}{p['address']}{RESET}"
+        # the right-hand figure is the monthly balance — rent in, costs
+        # out, so a rental reads positive and an owner-occupied home
+        # negative — falling back to a hand-entered property value
+        mb = properties.monthly_balance(p, data) if data is not None else None
         value = p.get("value")
-        if isinstance(value, (int, float)):
-            # value sits right-aligned on the primary row, like a balance
+        if mb is not None:
+            sign = "+" if mb >= 0 else "-"
+            color = GREEN if mb >= 0 else GREY
+            val = f"{color}{BOLD}{sign}${abs(mb):,.2f}/mo{RESET}"
+            line = spread(f"{mark} {addr}", val, inner)
+        elif isinstance(value, (int, float)):
             val = f"{GREEN}{BOLD}${value:,.0f}{RESET}"
             line = spread(f"{mark} {addr}", val, inner)
         else:
@@ -179,7 +187,7 @@ def real_estate_section(W, properties_list, base=0):
     return box(title, CYAN, rows, W), items
 
 
-def list_view(W, H, cash, credit, properties_list):
+def list_view(W, H, cash, credit, properties_list, data):
     cash_box, cash_items = account_section(W, cash, "CASH")
     sections = [(cash_box, cash_items)]
     credit_box, credit_items = account_section(
@@ -190,7 +198,7 @@ def list_view(W, H, cash, credit, properties_list):
         # tracked properties are opt-in: the section appears only when
         # .properties.json has entries
         re_box, re_items = real_estate_section(
-            W, properties_list, base=len(cash) + len(credit))
+            W, properties_list, base=len(cash) + len(credit), data=data)
         sections.append((re_box, re_items))
     body = []
     item_rows = []  # body row of each selectable item, in selection order
@@ -350,7 +358,7 @@ def build_screen():
         elif _ui["sel"] - n < len(props):
             return property_detail_view(W, H, props[_ui["sel"] - n], data,
                                         linked)
-    return list_view(W, H, cash, credit, props)
+    return list_view(W, H, cash, credit, props, data)
 
 
 def render():
