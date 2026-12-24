@@ -4,6 +4,7 @@
 import contextlib
 import tempfile
 import unittest
+from datetime import date, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -151,8 +152,11 @@ class TestMonthlyBalance(unittest.TestCase):
             "patterns": [{"match": "Sample Heights HOA", "category": "HOA fee"}]}
 
     def test_owner_occupied_reads_negative(self):
-        # HOA paid monthly: the average nets out to the monthly cost
+        # HOA paid monthly: the average nets out to the monthly cost.
+        # The Publix row starts coverage on the 1st so no month is partial.
         data = [({"id": "a"}, [
+            {"postedAt": "2026-10-01", "amount": -12.0,
+             "bankDescription": "Publix"},
             {"postedAt": "2026-10-05", "amount": -449.13,
              "bankDescription": "Sample Heights HOA"},
             {"postedAt": "2026-11-05", "amount": -449.13,
@@ -167,6 +171,8 @@ class TestMonthlyBalance(unittest.TestCase):
         prop = {"address": "1 Sample St",
                 "patterns": [{"match": "Sample Rent", "category": "Rent"}]}
         data = [({"id": "a"}, [
+            {"postedAt": "2026-10-01", "amount": -12.0,
+             "bankDescription": "Publix"},
             {"postedAt": "2026-11-05", "amount": 2799.0,
              "bankDescription": "Sample Rent"},
             {"postedAt": "2026-12-05", "amount": 2799.0,
@@ -177,6 +183,8 @@ class TestMonthlyBalance(unittest.TestCase):
     def test_averages_over_months_with_activity(self):
         prop = {"address": "1 Sample St", "patterns": ["Sample Rent"]}
         data = [({"id": "a"}, [
+            {"postedAt": "2026-10-01", "amount": -12.0,
+             "bankDescription": "Publix"},
             {"postedAt": "2026-10-05", "amount": 2000.0,
              "bankDescription": "Sample Rent"},
             {"postedAt": "2026-11-05", "amount": 1000.0,
@@ -188,6 +196,132 @@ class TestMonthlyBalance(unittest.TestCase):
         data = [({"id": "a"}, [{"postedAt": "2026-10-05", "amount": 100.0,
                                 "bankDescription": "Publix"}])]
         self.assertIsNone(properties.monthly_balance(self.PROP, data))
+
+    def test_matched_but_undated_returns_none(self):
+        # matches exist but carry no postedAt/createdAt: there is no month
+        # to average over, so no figure is shown rather than a wrong one
+        data = [({"id": "a"}, [
+            {"amount": -449.13, "bankDescription": "Sample Heights HOA"},
+        ])]
+        self.assertIsNone(properties.monthly_balance(self.PROP, data))
+
+    def test_partial_first_month_is_excluded(self):
+        # coverage starts Sep 28, mid-month: September is partial and its
+        # bill must not dilute the average of the complete months
+        prop = {"address": "1 Sample St",
+                "patterns": [{"match": "Sample Power",
+                              "category": "Utilities"}]}
+        data = [({"id": "a"}, [
+            {"postedAt": "2026-09-28", "amount": -300.0,
+             "bankDescription": "Sample Power"},
+            {"postedAt": "2026-10-05", "amount": -100.0,
+             "bankDescription": "Sample Power"},
+            {"postedAt": "2026-11-05", "amount": -100.0,
+             "bankDescription": "Sample Power"},
+        ])]
+        self.assertEqual(properties.monthly_balance(prop, data), -100.0)
+
+    def test_current_month_is_excluded(self):
+        # the month in flight is not complete: only last month counts,
+        # whatever this month's partial activity looks like so far
+        today = date.today()
+        prev_first = (today.replace(day=1) - timedelta(days=1)).replace(day=1)
+        prop = {"address": "1 Sample St",
+                "patterns": [{"match": "Sample Rent", "category": "Rent"}]}
+        data = [({"id": "a"}, [
+            {"postedAt": prev_first.isoformat(), "amount": -12.0,
+             "bankDescription": "Publix"},   # coverage on the 1st
+            {"postedAt": (prev_first + timedelta(days=3)).isoformat(),
+             "amount": -100.0, "bankDescription": "Sample Rent"},
+            {"postedAt": today.isoformat(), "amount": -999.0,
+             "bankDescription": "Sample Rent"},
+        ])]
+        self.assertEqual(properties.monthly_balance(prop, data), -100.0)
+
+    def test_only_incomplete_months_returns_none(self):
+        # the single match sits in the partial first month: nothing
+        # complete to average, so no figure rather than a wrong one
+        prop = {"address": "1 Sample St", "patterns": ["Sample Rent"]}
+        data = [({"id": "a"}, [
+            {"postedAt": "2026-09-15", "amount": 500.0,
+             "bankDescription": "Sample Rent"},
+        ])]
+        self.assertIsNone(properties.monthly_balance(prop, data))
+
+    def test_coverage_on_the_first_keeps_that_month(self):
+        # coverage beginning on the 1st means that month is complete
+        prop = {"address": "1 Sample St", "patterns": ["Sample Rent"]}
+        data = [({"id": "a"}, [
+            {"postedAt": "2026-10-01", "amount": -100.0,
+             "bankDescription": "Sample Rent"},
+            {"postedAt": "2026-11-01", "amount": -200.0,
+             "bankDescription": "Sample Rent"},
+        ])]
+        self.assertEqual(properties.monthly_balance(prop, data), -150.0)
+
+
+class TestTaxableIncomeTxns(unittest.TestCase):
+    PROP = {"address": "1 Sample St", "label": "Rental Property",
+            "patterns": [{"match": "Sample Rent",
+                          "category": "Rent income"}]}
+
+    def test_income_category_is_included(self):
+        data = [({"id": "a"}, [
+            {"postedAt": "2026-12-05", "amount": 2799.0,
+             "bankDescription": "Sample Rent"},
+        ])]
+        out = properties.taxable_income_txns([self.PROP], data)
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0][0], {"id": "a"})
+        self.assertEqual(out[0][1]["amount"], 2799.0)
+
+    def test_cost_category_is_excluded(self):
+        prop = {"address": "1 Sample St", "label": "Primary home",
+                "patterns": [{"match": "Sample Heights HOA",
+                              "category": "HOA fee"}]}
+        data = [({"id": "a"}, [
+            {"postedAt": "2026-12-05", "amount": -449.13,
+             "bankDescription": "Sample Heights HOA"},
+        ])]
+        self.assertEqual(properties.taxable_income_txns([prop], data), [])
+
+    def test_uncategorized_match_is_excluded(self):
+        # a bare pattern carries no category, so it can't be called income
+        prop = {"address": "1 Sample St", "patterns": ["Sample Rent"]}
+        data = [({"id": "a"}, [
+            {"postedAt": "2026-12-05", "amount": 2799.0,
+             "bankDescription": "Sample Rent"},
+        ])]
+        self.assertEqual(properties.taxable_income_txns([prop], data), [])
+
+    def test_no_match_returns_empty(self):
+        data = [({"id": "a"}, [
+            {"postedAt": "2026-12-05", "amount": 100.0,
+             "bankDescription": "Publix"},
+        ])]
+        self.assertEqual(properties.taxable_income_txns([self.PROP], data), [])
+
+    def test_income_word_alone_matches(self):
+        # "rent" need not appear: a category that reads as income counts
+        prop = {"address": "1 Sample St",
+                "patterns": [{"match": "Sample Deposit",
+                              "category": "Income"}]}
+        data = [({"id": "a"}, [
+            {"postedAt": "2026-12-05", "amount": 500.0,
+             "bankDescription": "Sample Deposit"},
+        ])]
+        self.assertEqual(len(properties.taxable_income_txns([prop], data)), 1)
+
+    def test_current_category_is_not_income(self):
+        # word boundary: "Current" holds the letters "rent" but is no income
+        prop = {"address": "1 Sample St",
+                "patterns": [{"match": "Sample Transfer",
+                              "category": "Current"}]}
+        data = [({"id": "a"}, [
+            {"postedAt": "2026-12-05", "amount": 100.0,
+             "bankDescription": "Sample Transfer"},
+        ])]
+        self.assertEqual(properties.taxable_income_txns([prop], data), [])
 
 
 if __name__ == "__main__":

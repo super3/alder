@@ -8,6 +8,7 @@ leaves the machine.
 
 import json
 import re
+from datetime import date
 
 from src.paths import app_root
 
@@ -103,22 +104,53 @@ def matched_txns(prop, data):
     return out
 
 
+# a pattern category that reads as money coming in (e.g. "Rent income");
+# word-bounded so "Current" or "parent" never trip the "rent" branch
+_INCOME_RE = re.compile(r"\b(?:income|rent)", re.IGNORECASE)
+
+
+def taxable_income_txns(props, data):
+    """(account, txn) pairs matched to a property as rental income.
+
+    Rental income is taxable, so it belongs in the Taxes view beside tax
+    payments. A transaction counts when it matches one of a property's
+    patterns and that pattern's category reads as income; cost categories
+    like HOA fees are left out, and uncategorized matches are too.
+    """
+    out = []
+    for prop in props:
+        for _acct, t, category in matched_txns(prop, data):
+            if category and _INCOME_RE.search(category):
+                out.append((_acct, t))
+    return out
+
+
 def monthly_balance(prop, data):
-    """Average net per month across the months with activity, else None.
+    """Average net per month across complete months, else None.
 
     Rent in, costs out: a rental reads positive, an owner-occupied home
-    negative. Returns None when nothing matches so the caller can skip
-    the figure rather than show a misleading zero.
+    negative. A month only counts when it is complete: the month the
+    data starts in is partial when the earliest transaction lands
+    mid-month (providers keep a history floor, not a month boundary),
+    and the current month is still in flight — either would dilute the
+    figure. Returns None when nothing matches or no month is complete,
+    so the caller can skip it rather than show a misleading zero.
     """
     matches = matched_txns(prop, data)
     if not matches:
         return None
-    months = set()
-    total = 0.0
+    # coverage starts at the earliest transaction anywhere in the data;
+    # that month counts as complete only when coverage begins on the 1st
+    dates = [t.get("postedAt") or t.get("createdAt") or ""
+             for _a, txns in data for t in txns]
+    earliest = min((d for d in dates if d), default="")
+    partial = earliest[:7] if earliest and earliest[8:10] > "01" else None
+    current = date.today().isoformat()[:7]
+    months, total = set(), 0.0
     for _acct, t, _cat in matches:
-        total += t.get("amount") or 0
         month = (t.get("postedAt") or t.get("createdAt") or "")[:7]
-        if month:
+        if month and month not in (partial, current):
+            total += t.get("amount") or 0
             months.add(month)
     if not months:
         return None

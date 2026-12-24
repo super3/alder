@@ -77,10 +77,15 @@ class TestViews(unittest.TestCase):
         # out — a rental reads positive, an owner-occupied home negative
         acct = dict(SAMPLE_ACCT, id="acct-a")
         txns = [
+            # coverage starts on the 1st so no month counts as partial
+            {"amount": -12.0, "postedAt": "2026-10-01", "status": "posted",
+             "bankDescription": "Publix"},
             {"amount": 2799.0, "postedAt": "2026-11-05", "status": "posted",
              "bankDescription": "Sample Rent"},
             {"amount": 2799.0, "postedAt": "2026-12-05", "status": "posted",
              "bankDescription": "Sample Rent"},
+            {"amount": -449.13, "postedAt": "2026-11-05", "status": "posted",
+             "bankDescription": "Sample Heights HOA"},
             {"amount": -449.13, "postedAt": "2026-12-05", "status": "posted",
              "bankDescription": "Sample Heights HOA"},
         ]
@@ -377,6 +382,28 @@ class TestViews(unittest.TestCase):
         # newest first: Sep 10 shown before Sep 03 (the 8 visible rows)
         self.assertLess(text.index("tax payment 9"),
                         text.index("tax payment 2"))
+
+    def test_taxes_section_includes_rental_income(self):
+        # rental income is taxable: a rent deposit matched to a property's
+        # "Rent income" pattern shows in the TAXES box beside tax payments
+        prop = {"label": "Rental Property", "address": "123 Sample St",
+                "patterns": [{"match": "Sample Rent",
+                              "category": "Rent income"}]}
+        rent = dict(SAMPLE_TXN, amount=2799.0, bankDescription="Sample Rent",
+                    postedAt="2026-12-05T12:00:00Z")
+        tax = dict(SAMPLE_TXN, amount=-2500.0,
+                   categoryData={"name": "Taxes"}, counterpartyName="IRS",
+                   postedAt="2026-09-01T12:00:00Z")
+        with mock.patch.object(properties, "load", return_value=[prop]):
+            set_state(data=[(SAMPLE_ACCT, [rent, tax])],
+                      fetched_at=time.time())
+            state._ui["page"] = "taxes"
+            lines = views.build_screen()
+        self.assert_rows_fit(lines)
+        text = "\n".join(strip(l) for l in lines)
+        self.assertIn("TAXES ($5,299.00)", text)   # 2799 rent + 2500 tax
+        self.assertIn("Sample Rent", text)          # the rent deposit row
+        self.assertIn("IRS", text)                  # the tax payment row
 
     def test_credit_cards_live_in_credit_section(self):
         cc = dict(SAMPLE_ACCT, id="cc-1", nickname="Card 1111",

@@ -92,9 +92,11 @@ def account_section(W, data, name, base=0, empty_msg="no accounts"):
     return box(title, CYAN, rows, W), items
 
 
-def taxes_section(W, data, linked):
+def taxes_section(W, data, linked, props):
     """TAXES box: tax-related transactions across all accounts, newest first."""
     matches = [(a, t) for a, txns in data for t in txns if is_tax_related(t)]
+    # rental income is taxable, so it belongs here beside tax payments
+    matches += properties.taxable_income_txns(props, data)
     matches.sort(key=lambda at: at[1].get("postedAt") or "", reverse=True)
     total = sum(abs(t.get("amount") or 0) for _, t in matches)
     title = f"TAXES ({GREEN}${total:,.2f}{RESET})"
@@ -233,9 +235,9 @@ def list_view(W, H, cash, credit, properties_list, data):
             + ["", footer("↑/↓ select  ⏎ open  ←/→ tabs", refresh=True)])
 
 
-def taxes_view(W, cash, data, linked):
+def taxes_view(W, cash, data, linked, props):
     return (top_bar(W, cash, None, _ui["page"]) + [""]
-            + taxes_section(W, data, linked)
+            + taxes_section(W, data, linked, props)
             + ["", footer("←/→ tabs", refresh=True)])
 
 
@@ -347,7 +349,7 @@ def build_screen():
     if _ui["page"] == "connect":
         return connect_view(W, data)
     if _ui["page"] == "taxes":
-        return taxes_view(W, cash, data, linked)
+        return taxes_view(W, cash, data, linked, props)
     if _ui["view"] == "detail":
         # the selection spans accounts first, then properties: route the
         # detail view by where the selection sits
