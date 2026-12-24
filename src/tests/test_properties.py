@@ -57,7 +57,7 @@ class TestMatchProperty(unittest.TestCase):
             "SAMPLE HEIGHTS HOA S L1549143 261222", self.PROP))
 
     def test_matches_any_pattern(self):
-        self.assertTrue(properties.match_property("HOA 0000", self.PROP))
+        self.assertTrue(properties.match_property("HOA 1234", self.PROP))
 
     def test_no_match(self):
         self.assertFalse(properties.match_property("Publix", self.PROP))
