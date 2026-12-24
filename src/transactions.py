@@ -35,18 +35,18 @@ def txn_line(t, desc_w=25, cat_w=CAT_W, linked=False):
     status = t.get("status", "?")
     status_color = GREEN if status in ("sent", "posted", "completed") else YELLOW
     # explicit separator between every column: without one, a description
-    # that fills its column ran straight into the next field. The leading
-    # link marker keeps the same width whether or not it is set, so the
-    # columns never drift.
+    # that fills its column ran straight into the next field. The link
+    # marker sits just right of the name and keeps the same width whether
+    # or not it is set, so the columns never drift.
     mark = f"{CYAN}{LINK_MARK}{RESET}" if linked else LINK_BLANK
-    return (f"{mark}{date_str(iso):<{DATE_W}} {GREY}{desc:<{desc_w}}{RESET}"
-            f" {CYAN}{cat:<{cat_w}}{RESET} "
+    return (f"{date_str(iso):<{DATE_W}} {GREY}{desc:<{desc_w}}{RESET} {mark}"
+            f"{CYAN}{cat:<{cat_w}}{RESET} "
             f"{amt_color}{amt_str:>12}{RESET}  "
             f"{status_color}{status:<8}{RESET}")
 
 
 def txn_header(desc_w=25, cat_w=CAT_W):
-    return (f"{DIM}{BOLD}{LINK_BLANK}{'DATE':<{DATE_W}} {'TO / FROM':<{desc_w}} "
+    return (f"{DIM}{BOLD}{'DATE':<{DATE_W}} {'TO / FROM':<{desc_w}} {LINK_BLANK}"
             f"{'CATEGORY':<{cat_w}} {'AMOUNT':>12}  {'STATUS':<8}{RESET}")
 
 
