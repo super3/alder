@@ -278,7 +278,7 @@ def _fetch_institution(token):
 
 
 def institution_name(token):
-    """A linked item's institution display name (e.g. 'Chase'); ''."""
+    """A linked item's institution display name (e.g. 'Sample Bank'); ''."""
     key = f"plaid:institution:{token}"
     try:
         return _cache.get_or_fetch(key, lambda: _fetch_institution(token))

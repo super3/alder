@@ -114,12 +114,12 @@ class TestPlaidConfig(unittest.TestCase):
     def test_names_corrupt_or_wrong_shape_empty(self):
         self.names_file.write_text("{oops")
         self.assertEqual(plaid.load_names(), {})
-        self.names_file.write_text('["Amex Card"]')
+        self.names_file.write_text('["Sample Card"]')
         self.assertEqual(plaid.load_names(), {})
 
     def test_names_filters_blank_and_non_string_values(self):
-        self.names_file.write_text('{"a": "Amex Card", "b": 5, "c": " "}')
-        self.assertEqual(plaid.load_names(), {"a": "Amex Card"})
+        self.names_file.write_text('{"a": "Sample Card", "b": 5, "c": " "}')
+        self.assertEqual(plaid.load_names(), {"a": "Sample Card"})
 
     def test_configured(self):
         self.assertFalse(plaid.configured())
@@ -308,20 +308,20 @@ class TestPlaidApi(unittest.TestCase):
         def fake_post(path, payload):
             if path == "/item/get":
                 return {"item": {"institution_id": "ins_1"}}
-            return {"institution": {"name": "Chase"}}
+            return {"institution": {"name": "Sample Bank"}}
         with mock.patch.object(plaid, "_post", side_effect=fake_post):
-            self.assertEqual(plaid.institution_name("access-x"), "Chase")
+            self.assertEqual(plaid.institution_name("access-x"), "Sample Bank")
 
     def test_institution_name_is_per_token(self):
-        names = {"access-chase": "Chase", "access-amex": "Amex"}
+        names = {"access-a": "Sample Bank", "access-b": "Sample Card"}
 
         def fake_post(path, payload):
             if path == "/item/get":
                 return {"item": {"institution_id": payload["access_token"]}}
             return {"institution": {"name": names[payload["institution_id"]]}}
         with mock.patch.object(plaid, "_post", side_effect=fake_post):
-            self.assertEqual(plaid.institution_name("access-chase"), "Chase")
-            self.assertEqual(plaid.institution_name("access-amex"), "Amex")
+            self.assertEqual(plaid.institution_name("access-a"), "Sample Bank")
+            self.assertEqual(plaid.institution_name("access-b"), "Sample Card")
 
     def test_institution_name_failure_cached_empty(self):
         calls = []
@@ -490,7 +490,7 @@ class TestPlaidNormalization(unittest.TestCase):
         self.addCleanup(names.stop)
     PLAID_TXN = {
         "transaction_id": "t1", "account_id": "a1", "amount": 50.0,
-        "date": "2026-09-01", "name": "Uber", "merchant_name": "Uber HQ",
+        "date": "2026-09-01", "name": "Sample Rideshare", "merchant_name": "Sample Rideshare HQ",
         "category": ["Travel", "Taxi"], "pending": False,
     }
 
@@ -518,34 +518,34 @@ class TestPlaidNormalization(unittest.TestCase):
         self.assertEqual(a["currentBalance"], 410.0)
 
     def test_normalized_accounts_keeps_non_plaid_names(self):
-        acct = dict(self.PLAID_ACCT, name="Chase Sapphire")
+        acct = dict(self.PLAID_ACCT, name="Sample Premium Card")
         with mock.patch.object(plaid, "_accounts_for", return_value=[acct]):
             a = plaid.normalized_accounts()[0]
-        self.assertEqual(a["nickname"], "Chase Sapphire")
+        self.assertEqual(a["nickname"], "Sample Premium Card")
 
     def test_normalized_accounts_use_institution_name(self):
         with mock.patch.object(plaid, "institution_name",
-                               return_value="Chase"), \
+                               return_value="Sample Bank"), \
              mock.patch.object(plaid, "_accounts_for",
                                return_value=[self.PLAID_ACCT]):
             a = plaid.normalized_accounts()[0]
-        self.assertEqual(a["provider"], "Chase")
-        self.assertEqual(accounts.acct_label(a), "Chase Credit")
+        self.assertEqual(a["provider"], "Sample Bank")
+        self.assertEqual(accounts.acct_label(a), "Sample Bank Credit")
 
     def test_apply_rename_sets_display_name(self):
         # renames apply at render time (views.layout) and in the setup
         # CLI, through this one helper — so the two can't drift
         acct = dict(self.PLAID_ACCT, id="a1")  # the normalized shape
-        renamed = plaid.apply_rename(acct, {"a1": "Amex Card"})
-        self.assertEqual(renamed["display_name"], "Amex Card")
-        self.assertEqual(accounts.acct_label(renamed), "Amex Card")
+        renamed = plaid.apply_rename(acct, {"a1": "Sample Card"})
+        self.assertEqual(renamed["display_name"], "Sample Card")
+        self.assertEqual(accounts.acct_label(renamed), "Sample Card")
         # an account with no rename comes back untouched
         self.assertIs(plaid.apply_rename(acct, {}), acct)
 
     def test_normalized_accounts_do_not_apply_renames(self):
         # the fetch-time shape stays institution-named; renames are a
         # render-time concern (see test_apply_rename_sets_display_name)
-        plaid.NAMES_FILE.write_text('{"a1": "Amex Card"}')
+        plaid.NAMES_FILE.write_text('{"a1": "Sample Card"}')
         with mock.patch.object(plaid, "_accounts_for",
                                return_value=[self.PLAID_ACCT]):
             a = plaid.normalized_accounts()[0]

@@ -78,7 +78,7 @@ class TestViews(unittest.TestCase):
         txns = [
             # coverage starts on the 1st so no month counts as partial
             {"amount": -12.0, "postedAt": "2026-10-01", "status": "posted",
-             "bankDescription": "Publix"},
+             "bankDescription": "Sample Store"},
             {"amount": 2799.0, "postedAt": "2026-11-05", "status": "posted",
              "bankDescription": "Sample Rent"},
             {"amount": 2799.0, "postedAt": "2026-12-05", "status": "posted",
@@ -490,11 +490,11 @@ class TestViews(unittest.TestCase):
         self.assertIn("CASH ($9,752.81)", text)
 
     def test_credit_card_opens_in_detail_view(self):
-        cc = dict(SAMPLE_ACCT, id="cc-1", provider="Chase",
+        cc = dict(SAMPLE_ACCT, id="cc-1", provider="Sample Bank",
                   nickname="Credit Card 0000", kind="credit",
                   accountNumber="", currentBalance=-600.33,
                   availableBalance=19600.33)
-        txn = dict(SAMPLE_TXN, counterpartyName="Amazon",
+        txn = dict(SAMPLE_TXN, counterpartyName="Test Merchant",
                    categoryData={"name": "Shops"})
         set_state(data=sample_data() + [(cc, [txn])], fetched_at=time.time())
         state.set_sel(1)          # the credit card
@@ -502,8 +502,8 @@ class TestViews(unittest.TestCase):
         lines = views.build_screen()
         self.assert_rows_fit(lines)
         text = "\n".join(strip(l) for l in lines)
-        self.assertIn("Chase Credit", text)   # detail title
-        self.assertIn("Amazon", text)          # the card's transaction
+        self.assertIn("Sample Bank Credit", text)   # detail title
+        self.assertIn("Test Merchant", text)          # the card's transaction
         self.assertIn("-$600.33", text)        # owed balance, not credit line
 
     def test_credit_section_marks_selected_card(self):

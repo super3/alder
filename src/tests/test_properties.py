@@ -61,19 +61,19 @@ class TestMatchProperty(unittest.TestCase):
         self.assertTrue(properties.match_property("HOA 1234", self.PROP))
 
     def test_no_match(self):
-        self.assertFalse(properties.match_property("Publix", self.PROP))
+        self.assertFalse(properties.match_property("Sample Store", self.PROP))
 
     def test_property_without_patterns_never_matches(self):
         self.assertFalse(properties.match_property("Sample Heights HOA",
                                                    {"address": "1 Sample St"}))
 
     def test_invalid_pattern_is_skipped(self):
-        prop = {"address": "1 Sample St", "patterns": ["([unclosed", "Publix"]}
-        self.assertTrue(properties.match_property("PUBLIX", prop))
+        prop = {"address": "1 Sample St", "patterns": ["([unclosed", "Sample Store"]}
+        self.assertTrue(properties.match_property("SAMPLE STORE", prop))
 
     def test_non_string_patterns_ignored(self):
-        prop = {"address": "1 Sample St", "patterns": [None, 42, "Zelle"]}
-        self.assertTrue(properties.match_property("ZELLE TO JOHN", prop))
+        prop = {"address": "1 Sample St", "patterns": [None, 42, "Sample Pay"]}
+        self.assertTrue(properties.match_property("SAMPLE PAY TO SAMPLE PERSON", prop))
 
     def test_empty_or_missing_description(self):
         self.assertFalse(properties.match_property("", self.PROP))
@@ -91,13 +91,13 @@ class TestMatchedTxns(unittest.TestCase):
                          "bankDescription": "Sample Heights HOA S"}]),
             (new_acct, [
                 {"postedAt": "2026-12-23", "amount": -5.0,
-                 "bankDescription": "Publix"},
+                 "bankDescription": "Sample Store"},
                 {"postedAt": "2026-12-22", "amount": -449.13,
                  "description": "sample heights hoa south"},
             ]),
         ]
         out = properties.matched_txns(self.PROP, data)
-        # newest first; the cleaned description matches too, Publix excluded
+        # newest first; the cleaned description matches too, Sample Store excluded
         self.assertEqual([t["postedAt"] for _, t, _ in out],
                          ["2026-12-22", "2026-10-28"])
         self.assertIs(out[0][0], new_acct)
@@ -106,7 +106,7 @@ class TestMatchedTxns(unittest.TestCase):
 
     def test_no_matches_returns_empty(self):
         data = [({"id": "a"}, [{"postedAt": "2026-01-01",
-                                "bankDescription": "Publix"}])]
+                                "bankDescription": "Sample Store"}])]
         self.assertEqual(properties.matched_txns(self.PROP, data), [])
 
     def test_pattern_object_carries_category(self):
@@ -120,13 +120,13 @@ class TestMatchedTxns(unittest.TestCase):
 
     def test_mixed_patterns_normalize(self):
         prop = {"address": "1 Sample St",
-                "patterns": ["Publix",
-                             {"match": "Zelle", "category": "Transfers"},
+                "patterns": ["Sample Store",
+                             {"match": "Sample Pay", "category": "Transfers"},
                              {"category": "orphan"},   # no match: skipped
                              42, None,                  # not patterns
                              {"match": 7}]}
         self.assertEqual(properties._patterns(prop),
-                         [("Publix", None), ("Zelle", "Transfers")])
+                         [("Sample Store", None), ("Sample Pay", "Transfers")])
 
 
 class TestMatchedCategory(unittest.TestCase):
@@ -144,7 +144,7 @@ class TestMatchedCategory(unittest.TestCase):
             properties.matched_category("STATE FARM INSURANCE", self.PROP))
 
     def test_no_match_returns_none(self):
-        self.assertIsNone(properties.matched_category("Publix", self.PROP))
+        self.assertIsNone(properties.matched_category("Sample Store", self.PROP))
 
 
 class TestMonthlyBalance(unittest.TestCase):
@@ -153,10 +153,10 @@ class TestMonthlyBalance(unittest.TestCase):
 
     def test_owner_occupied_reads_negative(self):
         # HOA paid monthly: the average nets out to the monthly cost.
-        # The Publix row starts coverage on the 1st so no month is partial.
+        # The Sample Store row starts coverage on the 1st so no month is partial.
         data = [({"id": "a"}, [
             {"postedAt": "2026-10-01", "amount": -12.0,
-             "bankDescription": "Publix"},
+             "bankDescription": "Sample Store"},
             {"postedAt": "2026-10-05", "amount": -449.13,
              "bankDescription": "Sample Heights HOA"},
             {"postedAt": "2026-11-05", "amount": -449.13,
@@ -172,7 +172,7 @@ class TestMonthlyBalance(unittest.TestCase):
                 "patterns": [{"match": "Sample Rent", "category": "Rent"}]}
         data = [({"id": "a"}, [
             {"postedAt": "2026-10-01", "amount": -12.0,
-             "bankDescription": "Publix"},
+             "bankDescription": "Sample Store"},
             {"postedAt": "2026-11-05", "amount": 2799.0,
              "bankDescription": "Sample Rent"},
             {"postedAt": "2026-12-05", "amount": 2799.0,
@@ -184,7 +184,7 @@ class TestMonthlyBalance(unittest.TestCase):
         prop = {"address": "1 Sample St", "patterns": ["Sample Rent"]}
         data = [({"id": "a"}, [
             {"postedAt": "2026-10-01", "amount": -12.0,
-             "bankDescription": "Publix"},
+             "bankDescription": "Sample Store"},
             {"postedAt": "2026-10-05", "amount": 2000.0,
              "bankDescription": "Sample Rent"},
             {"postedAt": "2026-11-05", "amount": 1000.0,
@@ -194,7 +194,7 @@ class TestMonthlyBalance(unittest.TestCase):
 
     def test_no_match_returns_none(self):
         data = [({"id": "a"}, [{"postedAt": "2026-10-05", "amount": 100.0,
-                                "bankDescription": "Publix"}])]
+                                "bankDescription": "Sample Store"}])]
         self.assertIsNone(properties.monthly_balance(self.PROP, data))
 
     def test_matched_but_undated_returns_none(self):
@@ -230,7 +230,7 @@ class TestMonthlyBalance(unittest.TestCase):
                 "patterns": [{"match": "Sample Rent", "category": "Rent"}]}
         data = [({"id": "a"}, [
             {"postedAt": prev_first.isoformat(), "amount": -12.0,
-             "bankDescription": "Publix"},   # coverage on the 1st
+             "bankDescription": "Sample Store"},   # coverage on the 1st
             {"postedAt": (prev_first + timedelta(days=3)).isoformat(),
              "amount": -100.0, "bankDescription": "Sample Rent"},
             {"postedAt": today.isoformat(), "amount": -999.0,

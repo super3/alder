@@ -23,8 +23,8 @@ class TestLabels(unittest.TestCase):
         self.assertEqual(acct_label({"name": "Savings"}), "Mercury Savings")
 
     def test_acct_label_renames_show_verbatim(self):
-        renamed = dict(SAMPLE_ACCT, display_name="Chase Card")
-        self.assertEqual(acct_label(renamed), "Chase Card")
+        renamed = dict(SAMPLE_ACCT, display_name="Sample Card")
+        self.assertEqual(acct_label(renamed), "Sample Card")
 
     def test_acct_tail(self):
         self.assertEqual(acct_tail(SAMPLE_ACCT), "••0000")

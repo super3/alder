@@ -55,7 +55,7 @@ class TestPlaidSetup(unittest.TestCase):
         # the CLI shows the same renamed label the dashboard shows
         acct = {"id": "a1", "name": "Credit Card ••1234", "kind": "credit",
                 "availableBalance": 3800.0}
-        plaid.NAMES_FILE.write_text('{"a1": "Amex Card"}')
+        plaid.NAMES_FILE.write_text('{"a1": "Sample Card"}')
         buf = io.StringIO()
         with mock.patch.object(plaid, "load_tokens",
                                return_value=["access-sandbox-1234567890"]), \
@@ -63,7 +63,7 @@ class TestPlaidSetup(unittest.TestCase):
                                return_value=[acct]), \
              contextlib.redirect_stdout(buf):
             plaid_setup.show()
-        self.assertIn("Amex Card", buf.getvalue())
+        self.assertIn("Sample Card", buf.getvalue())
 
     def test_main_no_args_prints_usage(self):
         buf = io.StringIO()

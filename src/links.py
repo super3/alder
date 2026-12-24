@@ -4,8 +4,8 @@ A payment that leaves one account and lands in another shows up twice —
 once as an outflow, once as an inflow, the same amount to the cent and a
 day or two apart. Matching on amount, sign, and date flags both sides so
 the dashboard can draw a link marker; descriptions are deliberately not
-used, since banks label the two sides differently (e.g. "CHASE CREDIT
-CRD EPAY" vs "Payment Thank You-Mobile").
+used, since banks label the two sides differently (e.g. "SAMPLE BANK
+CRD PAYMENT" vs "SAMPLE BANK PAYMENT IN").
 """
 
 from datetime import date
