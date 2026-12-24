@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from src import cache
+from src import envfile
 from src import mercury
 from src.tests.support import FakeResponse
 
@@ -20,10 +21,10 @@ class TestMercuryClient(unittest.TestCase):
     def test_load_token_missing_raises(self):
         env = {k: v for k, v in os.environ.items()
                if k != "MERCURY_API_TOKEN"}
-        # point _env_file at an empty dir so no .env is found
+        # point the env file at an empty dir so no .env is found
         with mock.patch.dict(os.environ, env, clear=True), \
-             mock.patch.object(mercury, "_env_file",
-                               return_value=Path("/tmp/no-such-dir/.env")):
+             mock.patch.object(envfile, "ENV_FILE",
+                               Path("/tmp/no-such-dir/.env")):
             with self.assertRaises(RuntimeError):
                 mercury.load_token()
 
@@ -31,10 +32,10 @@ class TestMercuryClient(unittest.TestCase):
         self.assertEqual(mercury.CACHE_TTL, 3600)
 
     def test_env_file_points_at_app_root(self):
-        with mock.patch.object(mercury, "app_root",
-                               return_value=Path("/tmp/fake-root")):
-            self.assertEqual(mercury._env_file(),
-                             Path("/tmp/fake-root/.env"))
+        # the .env lookup lives in envfile now; it resolves against the
+        # repo root (where dashboard.py and the secrets live)
+        from src import paths
+        self.assertEqual(envfile.ENV_FILE, paths.app_root() / ".env")
 
 
 class TestMercuryHttp(unittest.TestCase):
@@ -78,8 +79,7 @@ class TestMercuryHttp(unittest.TestCase):
     def test_load_token_from_env_file(self):
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / ".env").write_text("MERCURY_API_TOKEN=file_tok\n")
-            with mock.patch.object(mercury, "_env_file",
-                                   return_value=Path(d) / ".env"), \
+            with mock.patch.object(envfile, "ENV_FILE", Path(d) / ".env"), \
                  mock.patch.dict(os.environ, {}, clear=True):
                 self.assertEqual(mercury.load_token(), "file_tok")
 

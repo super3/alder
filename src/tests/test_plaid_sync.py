@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Tests for plaid_sync.SyncStore: the persisted /transactions/sync state."""
 
+import contextlib
+import io
 import json
 import stat
 import tempfile
@@ -67,10 +69,11 @@ class TestSyncStorePersistence(unittest.TestCase):
 
     def test_save_failure_is_swallowed(self):
         # the path is a directory: write_text raises OSError and save()
-        # must swallow it, leaving the in-memory state intact
+        # must swallow it (warning on stderr), leaving state intact
         store = SyncStore(Path(self.tmp.name))
         store.set_cursor("t1", "c1")
-        store.save()
+        with contextlib.redirect_stderr(io.StringIO()):
+            store.save()
         self.assertEqual(store.cursor("t1"), "c1")
 
 

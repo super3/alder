@@ -28,10 +28,15 @@ def show():
         print(f"access token: {token[:8]}\u2026 "
               f"(stored in {plaid.TOKEN_FILE.name})")
     print("connected accounts:")
-    for a in plaid.normalized_accounts():
+    # renames apply here too, through the same helper the dashboard's
+    # render uses, so the CLI shows what the dashboard shows
+    names = plaid.load_names()
+    for raw in plaid.normalized_accounts():
+        a = plaid.apply_rename(raw, names)
         # same number the dashboard shows: owed balance for cards
         bal_s = fmt_bal(acct_balance(a))
-        print(f"  {a['name']:<32} {a['kind']:<12} {bal_s}")
+        label = a.get("display_name") or a["name"]
+        print(f"  {label:<32} {a['kind']:<12} {bal_s}")
 
 
 def do_link(port=8765, open_browser=True):

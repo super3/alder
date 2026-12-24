@@ -1,7 +1,7 @@
 """Background data fetching: Mercury (+ optional Plaid) into shared state.
 
 API calls run on a worker thread so the keypress loop never blocks;
-results land in state._state under state._state_lock.
+results land in the state snapshot via state.commit() / state.set_error().
 """
 
 import time
@@ -9,8 +9,7 @@ import time
 from src import localcache
 from src import mercury
 from src import plaid
-
-from src.state import _state, _state_lock
+from src import state
 
 
 def fetch_data():
@@ -35,21 +34,17 @@ def fetch_data():
                 data.append((a, plaid.normalized_transactions(a["id"])))
         except Exception as e:
             plaid_error = f"plaid: {e}"
-    with _state_lock:
-        if plaid_error:
-            # keep the last known accounts (the startup cache lands here
-            # too) instead of silently dropping every Plaid card; leave
-            # fetched_at and the cache on the last fully good fetch so
-            # the age readout and restart data stay honest
-            prev = _state["data"]
-            if prev:
-                data = prev
-            _state["data"] = data
-            _state["error"] = plaid_error
-            raise RuntimeError(plaid_error)  # fetch_loop: retry in 30s
-        _state["data"], _state["error"] = data, None
-        _state["fetched_at"] = time.time()
-        fetched = _state["fetched_at"]
+    if plaid_error:
+        # keep the last known accounts (the startup cache lands here too)
+        # instead of silently dropping every Plaid card; leave fetched_at
+        # and the cache on the last fully good fetch so the age readout
+        # and restart data stay honest
+        if not state.snapshot()[0]:
+            state.set_data(data)  # first run: show what did arrive
+        state.set_error(plaid_error)
+        raise RuntimeError(plaid_error)  # fetch_loop: retry in 30s
+    fetched = time.time()
+    state.commit(data, fetched)
     # keep the last good fetch for the next instant start (never fatal)
     localcache.save(data, fetched)
 
@@ -61,6 +56,5 @@ def fetch_loop(stop):
             fetch_data()
             stop.wait(mercury.CACHE_TTL)      # success: wait a full cache TTL
         except Exception as e:
-            with _state_lock:
-                _state["error"] = str(e)
+            state.set_error(str(e))
             stop.wait(30)                     # failure: retry soon, not in an hour

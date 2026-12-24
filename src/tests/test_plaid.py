@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 from src import accounts
+from src import envfile
 from src import plaid
 from src import plaid_sync
 from src.tests.support import FakeResponse
@@ -26,7 +27,7 @@ class TestPlaidConfig(unittest.TestCase):
         self.token_file = Path(self.tmp.name) / ".plaid_token"
         self.names_file = Path(self.tmp.name) / ".plaid_names.json"
         self.stack = contextlib.ExitStack()
-        self.stack.enter_context(mock.patch.object(plaid, "ENV_FILE", self.env_file))
+        self.stack.enter_context(mock.patch.object(envfile, "ENV_FILE", self.env_file))
         self.stack.enter_context(mock.patch.object(plaid, "TOKEN_FILE", self.token_file))
         self.stack.enter_context(mock.patch.object(plaid, "NAMES_FILE", self.names_file))
         self.stack.enter_context(mock.patch.dict(os.environ, {}, clear=True))
@@ -135,7 +136,7 @@ class TestPlaidApi(unittest.TestCase):
         self.token_file = Path(self.tmp.name) / ".plaid_token"
         sync_file = Path(self.tmp.name) / ".plaid_sync.json"
         self.stack = contextlib.ExitStack()
-        self.stack.enter_context(mock.patch.object(plaid, "ENV_FILE",
+        self.stack.enter_context(mock.patch.object(envfile, "ENV_FILE",
                                                    Path(self.tmp.name) / "noenv"))
         self.stack.enter_context(mock.patch.object(plaid, "TOKEN_FILE", self.token_file))
         # sync store on a temp path: tests never touch the real file
@@ -427,6 +428,42 @@ class TestPlaidApi(unittest.TestCase):
             plaid.transactions()          # syncs again
             self.assertEqual(m.call_count, 2)
 
+    def test_sync_saves_after_every_page(self):
+        # the durability promise: an interrupted pull resumes exactly
+        # where it stopped, so every page hits the disk — not just the last
+        store = plaid_sync.SyncStore(Path(self.tmp.name) / "pages.json")
+        pages = [{"added": [{"transaction_id": "p1", "date": "2026-01-01"}],
+                  "next_cursor": "c1", "has_more": True},
+                 {"added": [{"transaction_id": "p2", "date": "2026-02-01"}],
+                  "next_cursor": "c2", "has_more": False}]
+        cursors_at_save = []
+        real_save = store.save
+
+        def counting_save():
+            cursors_at_save.append(store.cursor("access-x"))
+            real_save()
+
+        with mock.patch.object(plaid, "_sync_store", store), \
+             mock.patch.object(store, "save", side_effect=counting_save), \
+             mock.patch.object(plaid, "_post", side_effect=pages):
+            plaid.transactions()
+        self.assertEqual(cursors_at_save, ["c1", "c2"])
+        # and the file on disk carries the final cursor
+        self.assertEqual(plaid_sync.SyncStore(
+            Path(self.tmp.name) / "pages.json").cursor("access-x"), "c2")
+
+    def test_reset_during_a_sync_pass_is_not_stamped_over(self):
+        # a reset landing mid-pass must survive the pass finishing: the
+        # epoch check keeps _synced_at at 0 so the next call re-syncs.
+        # (It also proves the lock is not held across the network call —
+        # reset_cache() below would deadlock if it were.)
+        def fake_post(path, payload):
+            plaid.reset_cache()
+            return {"added": [], "has_more": False}
+        with mock.patch.object(plaid, "_post", side_effect=fake_post):
+            plaid.transactions()
+        self.assertEqual(plaid._synced_at, 0.0)
+
 
 class TestPlaidNormalization(unittest.TestCase):
     PLAID_ACCT = {
@@ -495,26 +532,38 @@ class TestPlaidNormalization(unittest.TestCase):
         self.assertEqual(a["provider"], "Chase")
         self.assertEqual(accounts.acct_label(a), "Chase Credit")
 
-    def test_normalized_accounts_apply_local_rename(self):
+    def test_apply_rename_sets_display_name(self):
+        # renames apply at render time (views.layout) and in the setup
+        # CLI, through this one helper — so the two can't drift
+        acct = dict(self.PLAID_ACCT, id="a1")  # the normalized shape
+        renamed = plaid.apply_rename(acct, {"a1": "Amex Card"})
+        self.assertEqual(renamed["display_name"], "Amex Card")
+        self.assertEqual(accounts.acct_label(renamed), "Amex Card")
+        # an account with no rename comes back untouched
+        self.assertIs(plaid.apply_rename(acct, {}), acct)
+
+    def test_normalized_accounts_do_not_apply_renames(self):
+        # the fetch-time shape stays institution-named; renames are a
+        # render-time concern (see test_apply_rename_sets_display_name)
         plaid.NAMES_FILE.write_text('{"a1": "Amex Card"}')
         with mock.patch.object(plaid, "_accounts_for",
                                return_value=[self.PLAID_ACCT]):
             a = plaid.normalized_accounts()[0]
-        self.assertEqual(a["nickname"], "Amex Card")
-        self.assertEqual(a["display_name"], "Amex Card")
-        self.assertEqual(a["name"], "Amex Card ••1234")
-        self.assertEqual(accounts.acct_label(a), "Amex Card")
+        self.assertEqual(a["nickname"], "Credit Card")
+        self.assertEqual(a["display_name"], "")
 
-    def test_transactions_flip_sign_sort_and_filter(self):
+    def test_transactions_flip_sign_filter_keeps_store_order(self):
         old = dict(self.PLAID_TXN, transaction_id="old", date="2026-08-01",
                    amount=-20.0)   # Plaid negative = inflow -> +20
         new = dict(self.PLAID_TXN, transaction_id="new", date="2026-09-05",
                    amount=75.0)    # Plaid positive = outflow -> -75
         other = dict(self.PLAID_TXN, transaction_id="other", account_id="a2")
+        # transactions() already returns newest first; filtering preserves
+        # that order, so normalization does not sort a second time
         with mock.patch.object(plaid, "transactions",
-                               return_value=[old, new, other]):
+                               return_value=[new, old, other]):
             txns = plaid.normalized_transactions("a1")
-        self.assertEqual([t["id"] for t in txns], ["new", "old"])  # newest first
+        self.assertEqual([t["id"] for t in txns], ["new", "old"])
         self.assertEqual(txns[0]["amount"], -75.0)
         self.assertEqual(txns[1]["amount"], 20.0)
 

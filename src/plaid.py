@@ -22,9 +22,10 @@ import time
 import urllib.error
 import urllib.request
 
+from src import envfile
 from src import plaid_sync
 from src.cache import TTLCache
-from src.envfile import read as read_env_file
+from src.jsonfile import read_json, write_private_json
 from src.paths import app_root
 
 ENVS = {
@@ -35,25 +36,21 @@ ENVS = {
 CACHE_TTL = 3600          # seconds between API refreshes (1 hour)
 SYNC_TTL = 300            # min seconds between /transactions/sync passes
 TOKEN_FILE = app_root() / ".plaid_token"
-ENV_FILE = app_root() / ".env"
 NAMES_FILE = app_root() / ".plaid_names.json"
 
 _cache = TTLCache(CACHE_TTL)
 _sync_store = plaid_sync.SyncStore()   # persisted cursors + transactions
-_sync_lock = threading.Lock()          # guards the store and _synced_at
+_sync_lock = threading.Lock()          # guards _synced_at and _sync_epoch
 _synced_at = 0.0                       # when the last sync pass ran
+_sync_epoch = 0                        # bumped by reset_cache; see transactions()
+_sync_run_lock = threading.Lock()      # one sync pass at a time
 
 
 def config():
     """Return (client_id, secret, base_url); raise RuntimeError if unset."""
-    file_vals = read_env_file(ENV_FILE)
-
-    def get(name):
-        return os.environ.get(name) or file_vals.get(name) or ""
-
-    client_id = get("PLAID_CLIENT_ID")
-    secret = get("PLAID_SECRET")
-    env = get("PLAID_ENV") or "sandbox"
+    client_id = envfile.get("PLAID_CLIENT_ID")
+    secret = envfile.get("PLAID_SECRET")
+    env = envfile.get("PLAID_ENV") or "sandbox"
     if not client_id or not secret:
         raise RuntimeError(
             "PLAID_CLIENT_ID / PLAID_SECRET not set (environment or .env)")
@@ -68,9 +65,10 @@ def _saved_tokens():
     The file holds the JSON list written by save_token(); a bare token
     string is the legacy single-token format and is accepted as-is.
     """
-    if not TOKEN_FILE.exists():
+    try:
+        raw = TOKEN_FILE.read_text().strip()
+    except OSError:
         return []
-    raw = TOKEN_FILE.read_text().strip()
     if not raw:
         return []
     if raw.startswith("["):
@@ -151,8 +149,7 @@ def save_token(token):
     tokens = _saved_tokens()
     if token and token not in tokens:
         tokens.append(token)
-    TOKEN_FILE.write_text(json.dumps(tokens))
-    os.chmod(TOKEN_FILE, 0o600)
+    write_private_json(TOKEN_FILE, tokens)
 
 
 def load_names():
@@ -161,16 +158,21 @@ def load_names():
     Plaid account names come from the institution and can't be changed
     there, so renames live in a local JSON file keyed by account id.
     """
-    if not NAMES_FILE.exists():
-        return {}
-    try:
-        data = json.loads(NAMES_FILE.read_text())
-    except ValueError:
-        return {}
-    if not isinstance(data, dict):
-        return {}
+    data = read_json(NAMES_FILE, dict)
     return {k: v for k, v in data.items()
             if isinstance(v, str) and v.strip()}
+
+
+def apply_rename(acct, names):
+    """One account dict with its local rename applied, if it has one.
+
+    The single place renames land: views apply them at render time (so
+    .plaid_names.json edits show without waiting for a fetch) and the
+    setup CLI applies them to what it prints — one implementation, so
+    the two can't drift.
+    """
+    new = names.get(acct.get("id"))
+    return dict(acct, display_name=new) if new else acct
 
 
 def reset_cache():
@@ -180,10 +182,22 @@ def reset_cache():
     with cheap deltas; the freshly linked item has no cursor yet and is
     pulled in full on the next pass.
     """
-    global _synced_at
+    global _synced_at, _sync_epoch
     _cache.clear()
     with _sync_lock:
         _synced_at = 0.0   # force a sync pass on the next transactions()
+        _sync_epoch += 1   # a pass in flight must not stamp _synced_at over it
+
+
+def create_link_token():
+    """Create a short-lived Plaid Link token for the browser handshake."""
+    return _post(
+        "/link/token/create",
+        {"client_name": "Finance Dashboard",
+         "country_codes": ["US"],
+         "language": "en",
+         "products": ["transactions"],  # balances + transaction history
+         "user": {"client_user_id": "fintest-dashboard"}})["link_token"]
 
 
 def _accounts_for(token):
@@ -206,17 +220,25 @@ def transactions():
     stored cursor, so a year of transactions costs one small call per
     item per cycle and a restart resumes with deltas instead of a full
     re-pull. The store persists between runs (see plaid_sync).
+
+    The network pulls run outside _sync_lock so reset_cache() is never
+    blocked by a slow API; _sync_run_lock serializes passes, and the
+    epoch check keeps a reset that landed mid-pass from being stamped
+    over by the pass finishing.
     """
     global _synced_at
     tokens = load_tokens()
-    with _sync_lock:
-        now = time.time()
-        if now - _synced_at >= SYNC_TTL:
+    with _sync_run_lock:
+        with _sync_lock:
+            due = time.time() - _synced_at >= SYNC_TTL
+            epoch = _sync_epoch
+        if due:
             for token in tokens:
                 _sync_pages(token, _sync_store.cursor(token))
-            _sync_store.save()
-            _synced_at = now
-        return _sync_store.all_transactions(tokens)
+            with _sync_lock:
+                if _sync_epoch == epoch:
+                    _synced_at = time.time()
+    return _sync_store.all_transactions(tokens)
 
 
 def _sync_pages(token, cursor):
@@ -224,8 +246,9 @@ def _sync_pages(token, cursor):
 
     With no cursor this is the full history (delivered as `added` pages);
     with a cursor it is the delta since that cursor. Each page is folded
-    into the store as it arrives and the cursor advances per page, so an
-    interrupted pull resumes exactly where it left off.
+    into the store and persisted as it arrives, and the cursor advances
+    per page, so an interrupted pull resumes exactly where it left off —
+    even across a restart.
     """
     while True:
         payload = {"access_token": token}
@@ -239,6 +262,7 @@ def _sync_pages(token, cursor):
                           resp.get("removed"))
         cursor = resp.get("next_cursor") or cursor
         _sync_store.set_cursor(token, cursor)
+        _sync_store.save()   # durable after every page, not just the last
         if not resp.get("has_more"):
             return
 
@@ -265,8 +289,12 @@ def institution_name(token):
 
 
 def normalized_accounts():
-    """Plaid accounts in the shape the dashboard expects."""
-    names = load_names()
+    """Plaid accounts in the shape the dashboard expects.
+
+    Local renames are NOT applied here: views apply them at render time
+    (plaid.apply_rename), so a .plaid_names.json edit shows up on the
+    next redraw instead of the next fetch.
+    """
     out = []
     for token in load_tokens():
         provider = institution_name(token) or "Plaid"
@@ -275,9 +303,6 @@ def normalized_accounts():
             name = a.get("name") or ""
             # sandbox data is prefixed "Plaid " — strip it for nicer labels
             nick = name[len("Plaid "):] if name.startswith("Plaid ") else name
-            rename = names.get(a.get("account_id"))
-            if rename:
-                nick = rename
             available = bal.get("available")
             current = bal.get("current")
             limit = bal.get("limit")
@@ -290,8 +315,9 @@ def normalized_accounts():
                 "provider": provider,
                 "name": f"{nick} ••{a.get('mask', '')}",
                 "nickname": nick,
-                # local renames render verbatim (see accounts.acct_label)
-                "display_name": rename or "",
+                # local renames fill this in at render time
+                # (see plaid.apply_rename and accounts.acct_label)
+                "display_name": "",
                 "kind": a.get("type") or "",      # "credit" -> CREDIT section
                 "type": a.get("subtype") or a.get("type") or "",
                 "availableBalance": available,
@@ -303,6 +329,9 @@ def normalized_accounts():
 
 def normalized_transactions(account_id=None):
     """Plaid transactions in the shape the dashboard expects, newest first.
+
+    transactions() already returns newest first and filtering preserves
+    order, so there is no second sort here.
 
     Note: Plaid signs amounts opposite to Mercury — positive means money
     leaving the account — so we flip the sign here.
@@ -324,5 +353,4 @@ def normalized_transactions(account_id=None):
             "categoryData": {"name": cats[-1] if cats else ""},
             "kind": "plaidTransaction",
         })
-    out.sort(key=lambda t: t["postedAt"] or "", reverse=True)
     return out

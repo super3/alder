@@ -148,13 +148,13 @@ class TestMainLoop(unittest.TestCase):
         self.run_main([b"q"], select_results=[([], [], []), ([1], [], [])])
 
     def test_check_link_transitions_when_done(self):
-        state._ui["view"] = "linking"
-        state._link["done"] = True
+        state.set_view("linking")
+        state._link.update(done=True)
         self.run_main([b"q"])
-        self.assertEqual(state._ui["view"], "list")
+        self.assertEqual(state.ui()["view"], "list")
 
     def test_linking_view_polls_fast(self):
-        state._ui["view"] = "linking"
+        state.set_view("linking")
         self.run_main([b"q"])  # covers the fast-timeout branch; quits cleanly
 
     def test_stdin_closed_breaks(self):

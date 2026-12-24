@@ -75,8 +75,7 @@ def main():
     # background fetch below replaces it as soon as the providers answer
     cached = localcache.load()
     if cached:
-        with state._state_lock:
-            state._state["data"], state._state["fetched_at"] = cached
+        state.commit(*cached)
 
     # background data fetching; UI stays responsive no matter what the API does
     fetch_stop = threading.Event()
@@ -119,10 +118,8 @@ def main():
             # wait up to 10s for a keypress (keys are still answered instantly);
             # the redraw cadence matches the refresh cadence. Until the first
             # data arrives, poll fast so LOADING doesn't linger for 10s.
-            with state._state_lock:
-                loaded = state._state["data"] is not None
-            timeout = 10.0 if loaded else 0.5
-            if state._ui["view"] == "linking":
+            timeout = 10.0 if state.has_data() else 0.5
+            if state.ui()["view"] == "linking":
                 timeout = 0.5   # keep Link status/completion updates snappy
             r, _, _ = select.select([sys.stdin], [], [], timeout)
             if not r:

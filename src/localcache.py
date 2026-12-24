@@ -7,9 +7,9 @@ repo root next to the secrets, is written with owner-only permissions,
 and is gitignored.
 """
 
-import json
-import os
+import sys
 
+from src.jsonfile import read_json, write_private_json
 from src.paths import app_root
 
 CACHE_FILE = app_root() / ".alder_cache.json"
@@ -18,19 +18,20 @@ CACHE_FILE = app_root() / ".alder_cache.json"
 def save(data, fetched_at):
     """Persist one successful fetch cycle; never raises."""
     try:
-        payload = {"fetched_at": fetched_at,
-                   "accounts": [[acct, txns] for acct, txns in data]}
-        CACHE_FILE.write_text(json.dumps(payload))
-        os.chmod(CACHE_FILE, 0o600)
-    except Exception:
-        pass  # a failed cache write must never take down a good fetch
+        write_private_json(CACHE_FILE,
+                           {"fetched_at": fetched_at,
+                            "accounts": [[acct, txns] for acct, txns in data]})
+    except Exception as e:
+        # a failed cache write must never take down a good fetch, but a
+        # silently broken cache would cost every future cold start
+        print(f"warning: local cache not saved: {e}", file=sys.stderr)
 
 
 def load():
     """The last saved (data, fetched_at), or None when missing/unusable."""
+    payload = read_json(CACHE_FILE, dict)
     try:
-        payload = json.loads(CACHE_FILE.read_text())
-        data = [(acct, txns) for acct, txns in payload["accounts"]]
-        return data, payload["fetched_at"]
-    except Exception:
+        return ([(acct, txns) for acct, txns in payload["accounts"]],
+                payload["fetched_at"])
+    except (KeyError, TypeError, ValueError):
         return None

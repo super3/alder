@@ -6,8 +6,10 @@ usage, setup, and the key bindings.
 ```
 app.py            main loop: signals, redraw cadence, hot reload
 views.py          screen construction and rendering
+sections.py       box sections shared by the views: top bar, accounts, taxes, properties
 keys.py           keypress handling
 state.py          shared UI state
+selection.py      the finance list's selectable rows
 fetching.py       background Mercury/Plaid data fetching
 linking.py        in-app Plaid Link flow
 mercury.py        Mercury API client (checking)
@@ -19,6 +21,7 @@ transactions.py   transaction rows and tax matching
 terminal.py       ANSI primitives: colors, boxes, sizing
 formatting.py     money and date formatting
 cache.py          TTL cache; envfile.py  .env parsing
+jsonfile.py       defensive JSON for the local data files
 localcache.py     last successful fetch, so cold starts are instant
 properties.py     hand-entered real estate (.properties.json, local only)
 paths.py          where the local secrets live

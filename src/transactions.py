@@ -2,7 +2,7 @@
 
 import re
 
-from src.formatting import date_str
+from src.formatting import date_str, fmt_signed
 from src.terminal import BOLD, CYAN, DIM, GREEN, GREY, RESET, YELLOW
 
 DATE_W = 13   # 'Aug 10, 2026'
@@ -23,7 +23,21 @@ def txn_category(t):
             or "")
 
 
-def txn_line(t, desc_w=25, cat_w=CAT_W, linked=False):
+def desc_width(W):
+    """Description column width for the shared row layout at width W.
+
+    A row is: date, description, link mark, category, amount, status,
+    inside the box borders and padding — whatever is left over is the
+    description's. The constants are the other columns (DATE_W, CAT_W,
+    AMT_W, the 8-wide status) plus the box chrome (borders, padding,
+    separators, and the margins around the row).
+    """
+    return max(16, W - 4 - DATE_W - CAT_W - AMT_W - 2 - 8 - 3 - 2)
+
+
+def txn_line(t, desc_w=25, cat_w=CAT_W, linked=False, category=None):
+    """One transaction row. `category` overrides the transaction's own
+    category label (the property view shows the matched pattern's label)."""
     iso = t.get("postedAt") or t.get("createdAt", "")
     amt = t.get("amount") or 0
     # To/From: counterparty (nickname preferred). Direction lives in the
@@ -33,8 +47,8 @@ def txn_line(t, desc_w=25, cat_w=CAT_W, linked=False):
           or t.get("merchant_name") or t.get("bankDescription")
           or t.get("note") or "")
     desc = cp[:desc_w]
-    cat = txn_category(t)[:cat_w]
-    amt_str = f"{'-' if amt < 0 else '+'}{abs(amt):,.2f}"
+    cat = (category if category is not None else txn_category(t))[:cat_w]
+    amt_str = fmt_signed(amt)
     amt_color = GREEN if amt >= 0 else GREY
     status = t.get("status", "?")
     status_color = GREEN if status in ("sent", "posted", "completed") else YELLOW

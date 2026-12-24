@@ -2,18 +2,9 @@
 
 import os
 
-from src.accounts import is_cash, is_credit
+from src import selection
+from src import state
 from src.linking import end_linking, start_linking
-from src import properties
-from src.state import _state, _state_lock, _ui, cycle_page
-
-
-def _navigable():
-    """Selectable rows on the finance list: accounts, then properties."""
-    with _state_lock:
-        data = _state["data"] or []
-    n = sum(1 for d in data if is_cash(d[0]) or is_credit(d[0]))
-    return n + len(properties.load())
 
 
 def handle_key(ch, fd, select):
@@ -27,7 +18,7 @@ def handle_key(ch, fd, select):
     elif ch in ("\r", "\n"):                 # enter: open / activate
         _activate()
     elif ch in ("a", "A"):                   # a: connect an account (Link)
-        if _ui["view"] == "list":
+        if state.ui()["view"] == "list":
             start_linking()
 
 
@@ -57,51 +48,53 @@ def _dispatch_escape(seq):
 
 
 def _activate():
-    if _ui["page"] == "connect" and _ui["view"] == "list":
+    ui = state.ui()
+    if ui["page"] == "connect" and ui["view"] == "list":
         start_linking()  # Connect tab: ⏎ kicks off Plaid Link
-    elif _ui["view"] == "list" and _ui["page"] == "finance":
-        with _state_lock:
-            data = _state["data"] or []
-        accounts = sum(1 for d in data
-                       if is_cash(d[0]) or is_credit(d[0]))
-        if _ui["sel"] < accounts + len(properties.load()):
+    elif ui["view"] == "list" and ui["page"] == "finance":
+        data, _, _ = state.snapshot()
+        if ui["sel"] < selection.count(data or []):
             # accounts and real-estate rows both open a detail view
-            _ui["view"] = "detail"
-            _ui["offset"] = 0
+            state.set_view("detail")
+            state.set_offset(0)
 
 
 def _move_up():
-    if _ui["view"] == "list":
+    view = state.ui()["view"]
+    if view == "list":
         # the list view scrolls to keep the selection on screen
-        _ui["sel"] = max(_ui["sel"] - 1, 0)
-    elif _ui["view"] == "detail":
-        _ui["offset"] = max(_ui["offset"] - 1, 0)
+        state.adjust_sel(-1)
+    elif view == "detail":
+        state.adjust_offset(-1)
 
 
 def _move_down():
-    if _ui["view"] == "list":
-        n = _navigable()
-        if _ui["sel"] < n - 1:
-            _ui["sel"] += 1
+    view = state.ui()["view"]
+    if view == "list":
+        data, _, _ = state.snapshot()
+        n = selection.count(data or [])
+        if state.ui()["sel"] < n - 1:
+            state.adjust_sel(1)
         else:
             # bottom of the list: request a page scroll. The view consumes
             # the request and clamps it to the content.
-            _ui["scroll"] = 1
-    elif _ui["view"] == "detail":
-        _ui["offset"] += 1
+            state.set_scroll(1)
+    elif view == "detail":
+        state.adjust_offset(1)
 
 
 def _page_right():
-    if _ui["view"] != "list":
+    if state.ui()["view"] != "list":
         return  # right does nothing inside detail or linking views
-    cycle_page(1)
+    state.cycle_page(1)
 
 
 def _back():
     """Left arrow or bare esc: back out of detail, cancel linking, page back."""
-    if _ui["view"] == "detail":
-        _ui["view"] = "list"
-    elif _ui["view"] == "linking":
+    view = state.ui()["view"]
+    if view == "detail":
+        state.set_view("list")
+    elif view == "linking":
         end_linking()
     else:
-        cycle_page(-1)
+        state.cycle_page(-1)

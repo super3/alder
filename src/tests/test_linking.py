@@ -36,9 +36,9 @@ class TestLinking(unittest.TestCase):
 
     def wait_flag(self, key, timeout=3.0):
         deadline = time.time() + timeout
-        while not state._link[key] and time.time() < deadline:
+        while not state._link.snapshot()[key] and time.time() < deadline:
             time.sleep(0.02)
-        return state._link[key]
+        return state._link.snapshot()[key]
 
     def test_a_opens_linking_and_completes(self):
         with mock.patch.object(plaid_link, "link_access_token",
@@ -46,10 +46,10 @@ class TestLinking(unittest.TestCase):
              mock.patch.object(plaid, "reset_cache") as rc, \
              mock.patch.object(linking, "fetch_data") as fd:
             self.press("a", [], readable=False)
-            self.assertEqual(state._ui["view"], "linking")
+            self.assertEqual(state.ui()["view"], "linking")
             self.assertTrue(self.wait_flag("done"))
             linking.check_link()
-            self.assertEqual(state._ui["view"], "list")
+            self.assertEqual(state.ui()["view"], "list")
             m.assert_called_once()
             rc.assert_called_once()
             fd.assert_called_once()
@@ -59,9 +59,9 @@ class TestLinking(unittest.TestCase):
                                return_value="access-new") as m, \
              mock.patch.object(plaid, "reset_cache"), \
              mock.patch.object(linking, "fetch_data"):
-            state._ui["page"] = "connect"
+            state.set_page("connect")
             self.press("\r", [], readable=False)
-            self.assertEqual(state._ui["view"], "linking")
+            self.assertEqual(state.ui()["view"], "linking")
             self.assertTrue(self.wait_flag("done"))
             m.assert_called_once()
 
@@ -73,7 +73,7 @@ class TestLinking(unittest.TestCase):
             self.press("\x1b", [b"[", b"C"])  # -> taxes
             self.press("\x1b", [b"[", b"C"])  # -> connect tab
             self.press("\r", [], readable=False)
-            self.assertEqual(state._ui["view"], "linking")
+            self.assertEqual(state.ui()["view"], "linking")
             self.assertTrue(self.wait_flag("done"))
             m.assert_called_once()
 
@@ -87,7 +87,7 @@ class TestLinking(unittest.TestCase):
             self.press("a", [], readable=False)
             self.assertTrue(self.wait_flag("done"))
             linking.check_link()
-            self.assertEqual(state._ui["view"], "list")
+            self.assertEqual(state.ui()["view"], "list")
 
     def test_link_error_stays_until_esc(self):
         with mock.patch.object(plaid_link, "link_access_token",
@@ -95,12 +95,12 @@ class TestLinking(unittest.TestCase):
             self.press("a", [], readable=False)
             self.assertTrue(self.wait_flag("error"))
             linking.check_link()
-            self.assertEqual(state._ui["view"], "linking")
+            self.assertEqual(state.ui()["view"], "linking")
             text = "\n".join(strip(l) for l in views.build_screen())
             self.assertIn("plaid down", text)
             self.assertIn("CONNECT ACCOUNT", text)
             self.press("\x1b", [], readable=False)
-            self.assertEqual(state._ui["view"], "list")
+            self.assertEqual(state.ui()["view"], "list")
 
     def test_esc_cancels_active_link(self):
         def slow_link(status=None, cancel=None, **kw):
@@ -113,46 +113,46 @@ class TestLinking(unittest.TestCase):
             self.press("\x1b", [], readable=False)  # esc -> cancel.set()
             self.assertTrue(self.wait_flag("cancelled"))
             linking.check_link()
-            self.assertEqual(state._ui["view"], "list")
+            self.assertEqual(state.ui()["view"], "list")
 
     def test_a_ignored_in_detail_view(self):
-        state._ui["view"] = "detail"
+        state.set_view("detail")
         self.press("a", [], readable=False)
-        self.assertEqual(state._ui["view"], "detail")
+        self.assertEqual(state.ui()["view"], "detail")
 
     def test_a_connects_from_taxes(self):
         with mock.patch.object(plaid_link, "link_access_token",
                                return_value="access-new") as m, \
              mock.patch.object(plaid, "reset_cache"), \
              mock.patch.object(linking, "fetch_data"):
-            state._ui["page"] = "taxes"
+            state.set_page("taxes")
             self.press("a", [], readable=False)
-            self.assertEqual(state._ui["view"], "linking")
+            self.assertEqual(state.ui()["view"], "linking")
             self.assertTrue(self.wait_flag("done"))
             m.assert_called_once()
 
     def test_arrows_ignored_while_linking(self):
-        state._ui["view"] = "linking"
-        state._ui["sel"] = 0
+        state.set_view("linking")
+        state.set_sel(0)
         self.press("\x1b", [b"[", b"B"])  # down: no selection movement
-        self.assertEqual(state._ui["sel"], 0)
+        self.assertEqual(state.ui()["sel"], 0)
         self.press("\x1b", [b"[", b"C"])  # right: no page switch mid-link
-        self.assertEqual(state._ui["page"], "finance")
+        self.assertEqual(state.ui()["page"], "finance")
 
     def test_left_arrow_cancels_like_esc(self):
         cancel = threading.Event()
         state._link.update(cancel=cancel)
-        state._ui["view"] = "linking"
+        state.set_view("linking")
         self.press("\x1b", [b"[", b"D"])
         self.assertTrue(cancel.is_set())
 
     def test_check_link_ignores_other_views(self):
-        state._link["done"] = True
+        state._link.update(done=True)
         linking.check_link()
-        self.assertEqual(state._ui["view"], "list")
+        self.assertEqual(state.ui()["view"], "list")
 
     def test_linking_view_status_and_error(self):
-        state._ui["view"] = "linking"
+        state.set_view("linking")
         state._link.update(status="Link page at http://127.0.0.1:8765/")
         lines = views.build_screen()
         for l in lines:

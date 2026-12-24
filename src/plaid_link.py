@@ -49,13 +49,7 @@ def link_access_token(port=8765, open_browser=True, status=None,
     the user finishes — `status(msg)` reports progress, `cancel` (an Event)
     aborts, `timeout` bounds the wait. Raises RuntimeError on failure.
     """
-    link_token = plaid._post(
-        "/link/token/create",
-        {"client_name": "Finance Dashboard",
-         "country_codes": ["US"],
-         "language": "en",
-         "products": ["transactions"],  # balances + transaction history
-         "user": {"client_user_id": "fintest-dashboard"}})["link_token"]
+    link_token = plaid.create_link_token()
     done = threading.Event()
     exchanged = {}
 
@@ -96,7 +90,13 @@ def link_access_token(port=8765, open_browser=True, status=None,
             if ok:
                 done.set()
 
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    try:
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    except OSError as e:
+        # a busy port (another dashboard, or a stale server) would
+        # otherwise surface as a raw socket traceback
+        raise RuntimeError(
+            f"cannot serve the Link page on port {port}: {e}") from None
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{port}/"
     if status:

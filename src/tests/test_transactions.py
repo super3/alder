@@ -5,7 +5,8 @@ import unittest
 
 from src.terminal import strip
 from src.tests.support import SAMPLE_TXN
-from src.transactions import is_tax_related, txn_category, txn_header, txn_line
+from src.transactions import (desc_width, is_tax_related, txn_category,
+                              txn_header, txn_line)
 
 
 class TestTaxMatching(unittest.TestCase):
@@ -145,6 +146,28 @@ class TestTransactionCategories(unittest.TestCase):
         t = dict(SAMPLE_TXN, categoryData={"name": "Transfer"})
         line = strip(txn_line(t))
         self.assertIn("Transfer", line)
+
+    def test_txn_line_category_override(self):
+        # the property view shows the matched pattern's label in place of
+        # the transaction's own category
+        t = dict(SAMPLE_TXN, categoryData={"name": "Transfer"})
+        line = strip(txn_line(t, category="HOA fee"))
+        self.assertIn("HOA fee", line)
+        self.assertNotIn("Transfer", line)
+
+
+class TestDescWidth(unittest.TestCase):
+    def test_floors_at_sixteen(self):
+        self.assertGreaterEqual(desc_width(20), 16)
+
+    def test_widens_with_terminal_width(self):
+        self.assertGreater(desc_width(200), desc_width(100))
+
+    def test_leaves_room_for_every_other_column(self):
+        # the description must never swallow the other columns: at a
+        # realistic width it stays shorter than date+category+amount+status
+        w = desc_width(100)
+        self.assertLess(w, 100 - 4 - 13 - 22 - 14 - 8 - 2 - 3 - 2 + 1)
 
 
 if __name__ == "__main__":

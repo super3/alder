@@ -14,10 +14,9 @@ caches it lives at the repo root next to the secrets, is written with
 owner-only permissions, and is gitignored.
 """
 
-import json
-import os
-import time
+import sys
 
+from src.jsonfile import read_json, write_private_json
 from src.paths import app_root
 
 SYNC_FILE = app_root() / ".plaid_sync.json"
@@ -42,20 +41,19 @@ class SyncStore:
         if self._loaded:
             return
         self._loaded = True
-        try:
-            raw = json.loads(self.path.read_text())
-        except (OSError, ValueError):
-            return
-        if isinstance(raw, dict):
-            self.data = raw
+        self.data = read_json(self.path, dict)
 
     def save(self):
-        """Persist the state; never raises (a failed write isn't fatal)."""
+        """Persist the state; a failed write is non-fatal but never silent.
+
+        Losing the sync state means the next run re-pulls full history
+        instead of cheap deltas, so a disk that fills up deserves a
+        visible warning rather than a quiet pass.
+        """
         try:
-            self.path.write_text(json.dumps(self.data))
-            os.chmod(self.path, 0o600)
-        except OSError:
-            pass
+            write_private_json(self.path, self.data)
+        except OSError as e:
+            print(f"warning: sync state not saved: {e}", file=sys.stderr)
 
     def entry(self, token):
         """The item's mutable state dict, created on first sight."""

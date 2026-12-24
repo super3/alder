@@ -2,8 +2,8 @@
 """Tests for localcache.py: the last-fetch cache for instant startup."""
 
 import contextlib
+import io
 import json
-import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -51,10 +51,14 @@ class TestLocalCache(unittest.TestCase):
         self.assertIsNone(localcache.load())
 
     def test_save_failure_is_swallowed(self):
-        # a parent directory that does not exist: write must not raise
+        # a parent directory that does not exist: write must not raise,
+        # but the failure is warned about on stderr
+        err = io.StringIO()
         with mock.patch.object(localcache, "CACHE_FILE",
-                               Path(self.tmp.name) / "no" / "such" / "f.json"):
+                               Path(self.tmp.name) / "no" / "such" / "f.json"), \
+             contextlib.redirect_stderr(err):
             localcache.save([(SAMPLE_ACCT, [])], 1.0)  # must not raise
+        self.assertIn("warning", err.getvalue())
         self.assertIsNone(localcache.load())
 
 

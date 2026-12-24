@@ -8,13 +8,11 @@ import sys
 import tempfile
 import time
 import unittest
-import urllib.error
 from pathlib import Path
 from unittest import mock
 
 from src import plaid
 from src import plaid_setup
-from src.tests.support import FakeResponse
 
 
 class TestPlaidSetup(unittest.TestCase):
@@ -24,6 +22,9 @@ class TestPlaidSetup(unittest.TestCase):
         self.stack = contextlib.ExitStack()
         self.stack.enter_context(mock.patch.object(plaid, "TOKEN_FILE",
                                                    self.token_file))
+        # renames stay in the temp dir too: show() reads the names file
+        self.stack.enter_context(mock.patch.object(
+            plaid, "NAMES_FILE", Path(self.tmp.name) / ".plaid_names.json"))
 
     def tearDown(self):
         self.stack.close()
@@ -49,6 +50,20 @@ class TestPlaidSetup(unittest.TestCase):
         self.assertIn("connected accounts", text)
         self.assertIn("Credit Card", text)
         self.assertIn("$3,800.00", text)
+
+    def test_show_applies_local_renames(self):
+        # the CLI shows the same renamed label the dashboard shows
+        acct = {"id": "a1", "name": "Credit Card ••1234", "kind": "credit",
+                "availableBalance": 3800.0}
+        plaid.NAMES_FILE.write_text('{"a1": "Amex Card"}')
+        buf = io.StringIO()
+        with mock.patch.object(plaid, "load_tokens",
+                               return_value=["access-sandbox-1234567890"]), \
+             mock.patch.object(plaid, "normalized_accounts",
+                               return_value=[acct]), \
+             contextlib.redirect_stdout(buf):
+            plaid_setup.show()
+        self.assertIn("Amex Card", buf.getvalue())
 
     def test_main_no_args_prints_usage(self):
         buf = io.StringIO()
@@ -183,6 +198,21 @@ class TestPlaidSetup(unittest.TestCase):
             port = s.getsockname()[1]
             s.close()
             plaid_setup.do_link(port=port)  # must not raise
+
+    def test_do_link_busy_port_raises_runtime_error(self):
+        # a busy port (another dashboard, or a stale server) surfaces as
+        # a readable error the CLI can print, not a raw socket traceback
+        import socket
+        blocker = socket.socket()
+        blocker.bind(("127.0.0.1", 0))
+        port = blocker.getsockname()[1]
+        blocker.listen(1)
+        self.addCleanup(blocker.close)
+        with mock.patch.object(plaid, "_post",
+                               return_value={"link_token": "link-x"}), \
+             self.assertRaises(RuntimeError) as cm:
+            plaid_setup.do_link(port=port)
+        self.assertIn(str(port), str(cm.exception))
 
 
 class TestPlaidSetupEntry(unittest.TestCase):

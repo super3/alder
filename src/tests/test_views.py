@@ -14,7 +14,6 @@ import src.accounts as accounts
 from src import properties
 from src import state
 from src import views
-from src.accounts import is_cash
 from src.terminal import BOLD, CYAN, DIM, RESET, strip
 from src.tests.support import (SAMPLE_ACCT, SAMPLE_TXN, reset_ui, sample_data,
                            set_state)
@@ -116,7 +115,7 @@ class TestViews(unittest.TestCase):
         with mock.patch.object(properties, "load", return_value=props):
             with mock.patch.object(views, "screen_size",
                                    lambda: (100, 12)):
-                state._ui["sel"] = 4  # 2 accounts + the last of 3 props
+                state.set_sel(4)  # 2 accounts + the last of 3 props
                 lines = views.build_screen()
         text = "\n".join(strip(l) for l in lines)
         self.assertIn("2 Sample St", text)      # the selected property
@@ -137,20 +136,20 @@ class TestViews(unittest.TestCase):
                                               "label": "Primary home"}]):
             with mock.patch.object(views, "screen_size",
                                    lambda: (100, 12)):
-                state._ui["scroll"] = 1
+                state.set_scroll(1)
                 views.build_screen()
-                self.assertEqual(state._ui["scroll"], 0)  # consumed
-                first = state._ui["list_off"]
+                self.assertEqual(state.ui()["scroll"], 0)  # consumed
+                first = state.ui()["list_off"]
                 self.assertGreater(first, 0)               # moved down
-                state._ui["scroll"] = -1
+                state.set_scroll(-1)
                 views.build_screen()
-                self.assertEqual(state._ui["list_off"], 0)  # back to top
+                self.assertEqual(state.ui()["list_off"], 0)  # back to top
 
     def test_list_off_clamped_when_content_fits(self):
         set_state(data=sample_data(), fetched_at=time.time())
-        state._ui["list_off"] = 50
+        state.set_list_off(50)
         lines = views.build_screen()  # 100x30: one account fits easily
-        self.assertEqual(state._ui["list_off"], 0)
+        self.assertEqual(state.ui()["list_off"], 0)
         text = "\n".join(strip(l) for l in lines)
         self.assertIn("Mercury Checking", text)  # nothing scrolled away
 
@@ -205,7 +204,7 @@ class TestViews(unittest.TestCase):
 
     def test_taxes_view_shows_connect_tab(self):
         set_state(data=sample_data(), fetched_at=time.time())
-        state._ui["page"] = "taxes"
+        state.set_page("taxes")
         lines = views.build_screen()
         self.assert_rows_fit(lines)
         text = "\n".join(strip(l) for l in lines)
@@ -213,7 +212,7 @@ class TestViews(unittest.TestCase):
 
     def test_detail_view_shows_connect_tab(self):
         set_state(data=sample_data(), fetched_at=time.time())
-        state._ui["view"] = "detail"
+        state.set_view("detail")
         lines = views.build_screen()
         self.assert_rows_fit(lines)
         text = "\n".join(strip(l) for l in lines)
@@ -221,7 +220,7 @@ class TestViews(unittest.TestCase):
 
     def test_connect_view_renders_prompt(self):
         set_state(data=sample_data(), fetched_at=time.time())
-        state._ui["page"] = "connect"
+        state.set_page("connect")
         lines = views.build_screen()
         self.assert_rows_fit(lines)
         text = "\n".join(strip(l) for l in lines)
@@ -231,7 +230,7 @@ class TestViews(unittest.TestCase):
 
     def test_detail_view_shows_transactions(self):
         set_state(data=sample_data(), fetched_at=time.time())
-        state._ui["view"] = "detail"
+        state.set_view("detail")
         lines = views.build_screen()
         self.assert_rows_fit(lines)
         text = "\n".join(strip(l) for l in lines)
@@ -248,8 +247,8 @@ class TestViews(unittest.TestCase):
         txn = dict(SAMPLE_TXN, status="pending")
         with mock.patch.object(properties, "load", return_value=[prop]):
             set_state(data=[(SAMPLE_ACCT, [txn])], fetched_at=time.time())
-            state._ui["sel"] = 1  # the property row, past the one account
-            state._ui["view"] = "detail"
+            state.set_sel(1)  # the property row, past the one account
+            state.set_view("detail")
             lines = views.build_screen()
         self.assert_rows_fit(lines)
         text = "\n".join(strip(l) for l in lines)
@@ -272,7 +271,7 @@ class TestViews(unittest.TestCase):
                       postedAt="2026-12-10")
         set_state(data=[(a, [pay_out]), (b, [pay_in])],
                   fetched_at=time.time())
-        state._ui["view"] = "detail"  # sel 0 = account a
+        state.set_view("detail")  # sel 0 = account a
         lines = [strip(l) for l in views.build_screen()]
         row = next(l for l in lines if "-35.88" in l)
         # the icon sits just right of the name column
@@ -281,7 +280,7 @@ class TestViews(unittest.TestCase):
 
     def test_unlinked_rows_have_no_icon(self):
         set_state(data=sample_data(), fetched_at=time.time())
-        state._ui["view"] = "detail"
+        state.set_view("detail")
         lines = [strip(l) for l in views.build_screen()]
         row = next(l for l in lines if "-50.00" in l)
         self.assertNotIn("⚭", row)
@@ -294,8 +293,8 @@ class TestViews(unittest.TestCase):
         with mock.patch.object(properties, "load", return_value=[prop]):
             set_state(data=[(SAMPLE_ACCT, [SAMPLE_TXN])],
                       fetched_at=time.time())
-            state._ui["sel"] = 1
-            state._ui["view"] = "detail"
+            state.set_sel(1)
+            state.set_view("detail")
             lines = [strip(l) for l in views.build_screen()]
         header = next(l for l in lines if "TO / FROM" in l)
         row = next(l for l in lines if "TEST MERCHANT" in l)
@@ -309,8 +308,8 @@ class TestViews(unittest.TestCase):
                 "patterns": ["Sample Heights HOA"]}
         with mock.patch.object(properties, "load", return_value=[prop]):
             set_state(data=sample_data(), fetched_at=time.time())
-            state._ui["sel"] = 1
-            state._ui["view"] = "detail"
+            state.set_sel(1)
+            state.set_view("detail")
             lines = views.build_screen()
         text = "\n".join(strip(l) for l in lines)
         self.assertIn("PROPERTY · Rental", text)
@@ -322,7 +321,7 @@ class TestViews(unittest.TestCase):
                 "patterns": ["TEST MERCHANT"]}
         with mock.patch.object(properties, "load", return_value=[prop]):
             set_state(data=sample_data(), fetched_at=time.time())
-            state._ui["view"] = "detail"  # sel 0 = the account
+            state.set_view("detail")  # sel 0 = the account
             lines = views.build_screen()
         text = "\n".join(strip(l) for l in lines)
         self.assertIn("ACCOUNT ·", text)
@@ -343,7 +342,7 @@ class TestViews(unittest.TestCase):
 
     def test_taxes_section_blank_placeholder(self):
         set_state(data=sample_data(), fetched_at=time.time())
-        state._ui["page"] = "taxes"
+        state.set_page("taxes")
         lines = views.build_screen()
         text = "\n".join(strip(l) for l in lines)
         self.assertIn("TAXES", text)
@@ -359,11 +358,12 @@ class TestViews(unittest.TestCase):
                      categoryData={"name": "Food"})
         set_state(data=[(SAMPLE_ACCT, [tax_txn, other])],
                   fetched_at=time.time())
-        state._ui["page"] = "taxes"
+        state.set_page("taxes")
         lines = views.build_screen()
         self.assert_rows_fit(lines)
         text = "\n".join(strip(l) for l in lines)
-        self.assertIn("TAXES ($2,500.00)", text)
+        # net of what's shown: the -2500 tax payment, no income to offset it
+        self.assertIn("TAXES (-$2,500.00)", text)
         self.assertIn("IRS", text)
         # non-tax transactions stay out of the taxes section
         self.assertEqual(text.count("TEST MERCHANT"), 0)
@@ -375,10 +375,10 @@ class TestViews(unittest.TestCase):
                      bankDescription=f"tax payment {i}")
                 for i in range(10)]
         set_state(data=[(SAMPLE_ACCT, txns)], fetched_at=time.time())
-        state._ui["page"] = "taxes"
+        state.set_page("taxes")
         text = "\n".join(strip(l) for l in views.build_screen())
         self.assertIn("… and 2 more", text)      # 8 shown, 2 folded
-        self.assertIn("TAXES ($145.00)", text)   # 10+11+...+19
+        self.assertIn("TAXES (-$145.00)", text)   # 10+11+...+19, money out
         # newest first: Sep 10 shown before Sep 03 (the 8 visible rows)
         self.assertLess(text.index("tax payment 9"),
                         text.index("tax payment 2"))
@@ -397,11 +397,13 @@ class TestViews(unittest.TestCase):
         with mock.patch.object(properties, "load", return_value=[prop]):
             set_state(data=[(SAMPLE_ACCT, [rent, tax])],
                       fetched_at=time.time())
-            state._ui["page"] = "taxes"
+            state.set_page("taxes")
             lines = views.build_screen()
         self.assert_rows_fit(lines)
         text = "\n".join(strip(l) for l in lines)
-        self.assertIn("TAXES ($5,299.00)", text)   # 2799 rent + 2500 tax
+        # net of everything shown: 2799 rent in minus 2500 tax out —
+        # income offsets the tax figure instead of inflating it
+        self.assertIn("TAXES ($299.00)", text)
         self.assertIn("Sample Rent", text)          # the rent deposit row
         self.assertIn("IRS", text)                  # the tax payment row
 
@@ -428,8 +430,8 @@ class TestViews(unittest.TestCase):
         txn = dict(SAMPLE_TXN, counterpartyName="Amazon",
                    categoryData={"name": "Shops"})
         set_state(data=sample_data() + [(cc, [txn])], fetched_at=time.time())
-        state._ui["sel"] = 1          # the credit card
-        state._ui["view"] = "detail"
+        state.set_sel(1)          # the credit card
+        state.set_view("detail")
         lines = views.build_screen()
         self.assert_rows_fit(lines)
         text = "\n".join(strip(l) for l in lines)
@@ -441,7 +443,7 @@ class TestViews(unittest.TestCase):
         cc = dict(SAMPLE_ACCT, id="cc-1", nickname="Card 1111",
                   kind="credit", currentBalance=500.0)
         set_state(data=sample_data() + [(cc, [])], fetched_at=time.time())
-        state._ui["sel"] = 1          # cash has one account; 1 = the card
+        state.set_sel(1)          # cash has one account; 1 = the card
         text = "\n".join(strip(l) for l in views.build_screen())
         cash_part, credit_part = text.split("CREDIT CARDS (")
         self.assertNotIn("\u203a", cash_part)   # marker left the CASH box
@@ -456,10 +458,10 @@ class TestViews(unittest.TestCase):
                   kind="credit", availableBalance=500.0)
         set_state(data=sample_data() + [(loan, []), (cc, [])],
                   fetched_at=time.time())
-        state._ui["sel"] = 99
+        state.set_sel(99)
         lines = views.build_screen()
         # 1 cash + 1 credit are navigable; the loan is not
-        self.assertEqual(state._ui["sel"], 1)
+        self.assertEqual(state.ui()["sel"], 1)
         text = "\n".join(strip(l) for l in lines)
         self.assertNotIn("Mercury Student", text)
 
@@ -521,7 +523,7 @@ class TestViews(unittest.TestCase):
 
     def test_detail_with_no_transactions(self):
         set_state(data=[(SAMPLE_ACCT, [])], fetched_at=time.time())
-        state._ui["view"] = "detail"
+        state.set_view("detail")
         text = "\n".join(strip(l) for l in views.build_screen())
         self.assertIn("no transactions", text)
 
