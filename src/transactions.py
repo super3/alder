@@ -7,6 +7,10 @@ from src.terminal import BOLD, CYAN, DIM, GREEN, GREY, RESET, YELLOW
 
 DATE_W = 13   # 'Aug 10, 2026'
 CAT_W = 22    # category column width
+# wide enough for a signed, comma-grouped seven-figure amount (e.g.
+# "-9,999,999.99"); a narrower column let big wires overflow and shift
+# the amount and status columns out of line
+AMT_W = 14
 LINK_MARK = "⚭ "   # marks rows whose transaction links another account
 LINK_BLANK = "  "  # unlinked rows keep the same width
 
@@ -41,13 +45,13 @@ def txn_line(t, desc_w=25, cat_w=CAT_W, linked=False):
     mark = f"{CYAN}{LINK_MARK}{RESET}" if linked else LINK_BLANK
     return (f"{date_str(iso):<{DATE_W}} {GREY}{desc:<{desc_w}}{RESET} {mark}"
             f"{CYAN}{cat:<{cat_w}}{RESET} "
-            f"{amt_color}{amt_str:>12}{RESET}  "
+            f"{amt_color}{amt_str:>{AMT_W}}{RESET}  "
             f"{status_color}{status:<8}{RESET}")
 
 
 def txn_header(desc_w=25, cat_w=CAT_W):
     return (f"{DIM}{BOLD}{'DATE':<{DATE_W}} {'TO / FROM':<{desc_w}} {LINK_BLANK}"
-            f"{'CATEGORY':<{cat_w}} {'AMOUNT':>12}  {'STATUS':<8}{RESET}")
+            f"{'CATEGORY':<{cat_w}} {'AMOUNT':>{AMT_W}}  {'STATUS':<8}{RESET}")
 
 
 _TAX_RE = re.compile(r"\b(?:tax|taxes|irs)\b")

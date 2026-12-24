@@ -94,6 +94,20 @@ class TestToFromColumn(unittest.TestCase):
                          linked.index("Sample Person"))
         self.assertEqual(header.index("CATEGORY"), linked.index("Testing"))
 
+    def test_large_amount_stays_aligned(self):
+        # a seven-figure wire renders as 13 chars; the amount column must
+        # be wide enough that it and the status stay in line with the header
+        t = {"amount": -1234567.89, "postedAt": "2026-12-01",
+             "counterpartyName": "Sample Wire",
+             "categoryData": {"name": "Wire"}, "status": "posted"}
+        header = strip(txn_header(desc_w=40))
+        row = strip(txn_line(t, desc_w=40))
+        self.assertIn("-1,234,567.89", row)  # full amount, not clipped
+        self.assertEqual(header.index("STATUS"), row.index("posted"))
+        # the amount's right edge lines up with the AMOUNT header's
+        self.assertEqual(header.index("AMOUNT") + len("AMOUNT"),
+                         row.index("-1,234,567.89") + len("-1,234,567.89"))
+
     def test_header_and_rows_align(self):
         # every column starts at the same offset in the header and rows
         t = {"amount": -5.0, "postedAt": "2026-12-01",

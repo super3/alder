@@ -11,7 +11,7 @@ from src.state import _link, _state, _state_lock, _ui, freshness
 from src.terminal import (BOLD, CYAN, DIM, GREEN, GREY, HIDE_CURSOR, HOME,
                       MAGENTA, RED, RESET, box, highlight, screen_size,
                       spread, strip)
-from src.transactions import CAT_W, DATE_W, is_tax_related, txn_header, txn_line
+from src.transactions import AMT_W, CAT_W, DATE_W, is_tax_related, txn_header, txn_line
 
 
 def footer(hint, refresh=False):
@@ -101,7 +101,7 @@ def taxes_section(W, data, linked):
     if not matches:
         return box(title, CYAN,
                    ["", f"{DIM}no tax transactions{RESET}", ""], W)
-    desc_w = max(16, W - 4 - DATE_W - CAT_W - 12 - 2 - 8 - 3 - 2)
+    desc_w = max(16, W - 4 - DATE_W - CAT_W - AMT_W - 2 - 8 - 3 - 2)
     body = [""]
     for a, t in matches[:8]:
         body.append(txn_line(t, desc_w,
@@ -248,7 +248,7 @@ def detail_view(W, H, data, linked):
             f"{DIM}SHOWING{RESET} {GREY}{off + 1}-{end}{RESET}")
     right = f"{DIM}BALANCE{RESET} {GREEN}{BOLD}{fmt_bal(bal)}{RESET}"
     summary = spread(left, right, inner)
-    desc_w = max(16, W - 4 - DATE_W - CAT_W - 12 - 2 - 8 - 3 - 2)
+    desc_w = max(16, W - 4 - DATE_W - CAT_W - AMT_W - 2 - 8 - 3 - 2)
     body = ["", summary, "", txn_header(desc_w)]
     window = txns[off:end]
     acct_id = acct.get("id")
@@ -287,7 +287,7 @@ def property_detail_view(W, H, prop, data, linked):
     right = (f"{DIM}TOTAL{RESET} {GREEN if total >= 0 else GREY}{BOLD}"
              f"{sign}{abs(total):,.2f}{RESET}")
     summary = spread(left, right, inner)
-    desc_w = max(16, W - 4 - DATE_W - CAT_W - 12 - 2 - 8 - 3 - 2)
+    desc_w = max(16, W - 4 - DATE_W - CAT_W - AMT_W - 2 - 8 - 3 - 2)
     # the shared header: an inline copy once drifted a column from the
     # rows, so titles no longer sat above their values
     body = ["", summary, "", txn_header(desc_w)]
