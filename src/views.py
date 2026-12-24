@@ -108,16 +108,16 @@ def list_view(W, H, cash, credit, props, data, sel, list_off, scroll, page):
 
 
 def taxes_view(W, H, cash, data, linked, props, page):
-    # rental income and its deductible costs first — the income side —
-    # then the tax payments, then the estimate; the two row lists split
-    # the height left after the fixed estimate box and the chrome
+    # the estimate leads; then the rental income and its deductible
+    # costs, then the tax payments. The two row lists split the height
+    # left after the fixed estimate box and the chrome
     cap = max((H - 22) // 2, 3)
     return (top_bar(W, cash, None, page) + [""]
+            + estimate_section(W, props, data)
+            + [""]
             + rental_section(W, cap, data, linked, props)
             + [""]
             + taxes_section(W, cap, data, linked)
-            + [""]
-            + estimate_section(W, props, data)
             + ["", footer("←/→ tabs", refresh=True)])
 
 
