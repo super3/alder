@@ -164,15 +164,62 @@ _HOME_CATEGORIES = [
 _OTHER = "OTHER"
 
 
-def breakdown_category(category, rental):
-    """The canonical bucket for a pattern's category label."""
+def _declared_categories(prop):
+    """The property's declared breakdown rows, in display order, or None.
+
+    "categories" in .properties.json lists the property's breakdown rows
+    in display order — canonical names pass through the keyword buckets,
+    extra names (association dues, jurisdiction-split property taxes)
+    become rows of their own — each entry a bare string (monthly) or an
+    object with a "name" and an optional "period" of "annual". Without
+    the field, the canonical category set for the property type applies.
+    """
+    declared = prop.get("categories")
+    if not isinstance(declared, list):
+        return None
+    out = []
+    for entry in declared:
+        if isinstance(entry, str) and entry.strip():
+            out.append((entry.strip(), None))
+        elif (isinstance(entry, dict)
+              and isinstance(entry.get("name"), str)
+              and entry["name"].strip()):
+            out.append((entry["name"].strip(),
+                        "annual" if entry.get("period") == "annual"
+                        else None))
+    return out or None
+
+
+def breakdown_category(category, rental, extras=()):
+    """The row a pattern's category label lands in.
+
+    An exact (case-insensitive) match against the property's declared
+    extra rows wins; otherwise the keyword buckets apply, and anything
+    unmatched lands in OTHER.
+    """
     if not category:
         return _OTHER
-    low = category.lower()
+    low = category.strip().lower()
+    for name, _period in extras:
+        if low == name.lower():
+            return name
     for name, keywords in _RENTAL_CATEGORIES if rental else _HOME_CATEGORIES:
         if any(k in low for k in keywords):
             return name
     return _OTHER
+
+
+def _annual_rows(prop, extras, rental):
+    """Rows that read as annual: declared with "period": "annual", or
+    fed by a pattern marked "period": "annual"."""
+    annual = {name for name, period in extras if period == "annual"}
+    patterns = prop.get("patterns")
+    if isinstance(patterns, list):
+        for p in patterns:
+            if (isinstance(p, dict) and p.get("period") == "annual"
+                    and isinstance(p.get("category"), str)):
+                annual.add(breakdown_category(p["category"], rental, extras))
+    return annual
 
 
 def _coverage(data):
@@ -190,21 +237,8 @@ def _coverage(data):
     return partial, current
 
 
-def _annual_categories(prop):
-    """Category labels whose patterns are marked "period": "annual"."""
-    out = set()
-    pats = prop.get("patterns")
-    if not isinstance(pats, list):
-        return out
-    for p in pats:
-        if (isinstance(p, dict) and p.get("period") == "annual"
-                and isinstance(p.get("category", None), str)):
-            out.add(p["category"])
-    return out
-
-
 def category_breakdown(prop, data, year=None):
-    """(category, monthly rate, is annual) triples for a property.
+    """(category, monthly rate, year-to-date total, is annual) for a property.
 
     Figures cover one calendar year — the current year to date by
     default, or `year` when given — so the box never silently blends
@@ -215,34 +249,49 @@ def category_breakdown(prop, data, year=None):
     insurance, HOA fees, maintenance — and anything else (utilities,
     uncategorized matches) lands in OTHER. Every category, OTHER
     included, is listed, zeros included, so an untracked bill is
-    visible at a glance. A monthly bill is its total over the complete
-    months it landed in that year; a bill marked "period": "annual" is
-    its accrual — the year's total divided by 12.
+    visible at a glance.
+
+    The monthly rate is the category's total over the complete months it
+    was active in that year (the partial first month of the data and the
+    in-flight current month excluded), so a one-off or ramp-up month
+    never dilutes it. The yearly figure is the actual year-to-date total
+    — every match this year, in-flight month included — so a non-recurring
+    charge shows the same figure in both columns and recurring ones show
+    what they really cost this year rather than a ×12 projection. A bill
+    marked "period": "annual" has its monthly rate as the accrual — the
+    complete months' total divided by 12.
     """
     year = date.today().year if year is None else year
     year_s = str(year)
     rental = is_rental(prop)
+    declared = _declared_categories(prop)
+    annual = _annual_rows(prop, declared or [], rental)
     matches = [(_a, t, c) for _a, t, c in matched_txns(prop, data)
                if (t.get("postedAt") or t.get("createdAt") or "")[:4]
                == year_s]
-    annual = {breakdown_category(c, rental)
-              for c in _annual_categories(prop)}
     partial, current = _coverage(data)
-    totals, months = {}, {}
+    totals, months, ytd = {}, {}, {}
     for _acct, t, cat in matches:
-        bucket = breakdown_category(cat, rental)
+        bucket = breakdown_category(cat, rental, declared or [])
         month = (t.get("postedAt") or t.get("createdAt") or "")[:7]
-        # the total and the denominator share one window: a bill in the
-        # partial or in-flight month counts toward neither. Each rate
-        # divides by the months that category was active in, so a one-off
-        # or ramp-up month is visible under its own category without
-        # diluting the others
+        # the year-to-date total counts every match this year; the rate
+        # window excludes the partial and in-flight months
+        ytd[bucket] = ytd.get(bucket, 0.0) + (t.get("amount") or 0)
         if month and month not in (partial, current):
             totals[bucket] = totals.get(bucket, 0.0) + (t.get("amount") or 0)
             months.setdefault(bucket, set()).add(month)
-    names = [name for name, _k in (_RENTAL_CATEGORIES if rental
-                                   else _HOME_CATEGORIES)]
-    names.append(_OTHER)
+    # rows in display order: the declared list when the property has
+    # one, else the canonical set. A bucket nothing declared can still
+    # hold money, so it is appended rather than hidden; OTHER is last
+    if declared is not None:
+        names = [name for name, _p in declared]
+        names += [b for b in totals if b != _OTHER and b not in names]
+        if _OTHER not in names:
+            names.append(_OTHER)
+    else:
+        names = [name for name, _k in (_RENTAL_CATEGORIES if rental
+                                       else _HOME_CATEGORIES)]
+        names.append(_OTHER)
     out = []
     for name in names:
         m = months.get(name)
@@ -252,7 +301,7 @@ def category_breakdown(prop, data, year=None):
             rate = totals[name] / 12   # the year's bill, as an accrual
         else:
             rate = totals[name] / len(m)
-        out.append((name, rate, name in annual))
+        out.append((name, rate, ytd.get(name, 0.0), name in annual))
     return out
 
 
@@ -282,4 +331,4 @@ def monthly_balance(prop, data):
             break
     if not active:
         return None
-    return sum(rate for _n, rate, _a in category_breakdown(prop, data))
+    return sum(rate for _n, rate, _y, _a in category_breakdown(prop, data))

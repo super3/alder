@@ -523,6 +523,16 @@ class TestPlaidNormalization(unittest.TestCase):
             a = plaid.normalized_accounts()[0]
         self.assertEqual(a["nickname"], "Sample Premium Card")
 
+    def test_normalized_accounts_depository_shows_its_subtype(self):
+        # Plaid files checking/savings under the broad "depository"
+        # type; the card should say which it is
+        acct = dict(self.PLAID_ACCT, type="depository",
+                    subtype="checking", balances={})
+        with mock.patch.object(plaid, "_accounts_for", return_value=[acct]):
+            a = plaid.normalized_accounts()[0]
+        self.assertEqual(a["kind"], "checking")
+        self.assertEqual(a["type"], "checking")
+
     def test_normalized_accounts_use_institution_name(self):
         with mock.patch.object(plaid, "institution_name",
                                return_value="Sample Bank"), \

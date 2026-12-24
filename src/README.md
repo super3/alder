@@ -18,6 +18,7 @@ plaid_link.py     Plaid Link browser handshake
 plaid_setup.py    one-time Plaid Link CLI for saving the access token
 accounts.py       account model: classification, labels, balances
 transactions.py   transaction rows and tax matching
+taxes.py          2026 tax rates and the rough income estimate
 terminal.py       ANSI primitives: colors, boxes, sizing
 formatting.py     money and date formatting
 cache.py          TTL cache; envfile.py  .env parsing

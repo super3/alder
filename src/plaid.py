@@ -310,6 +310,12 @@ def normalized_accounts():
                     and current is not None:
                 # cards sometimes report no available figure: derive it
                 available = limit - current
+            kind = a.get("type") or ""
+            subtype = a.get("subtype") or kind
+            # Plaid files checking/savings under the broad "depository"
+            # type; the card should say which it is
+            if kind == "depository":
+                kind = subtype
             out.append({
                 "id": a.get("account_id"),
                 "provider": provider,
@@ -318,8 +324,8 @@ def normalized_accounts():
                 # local renames fill this in at render time
                 # (see plaid.apply_rename and accounts.acct_label)
                 "display_name": "",
-                "kind": a.get("type") or "",      # "credit" -> CREDIT section
-                "type": a.get("subtype") or a.get("type") or "",
+                "kind": kind,
+                "type": subtype,
                 "availableBalance": available,
                 "currentBalance": current,
                 "creditLimit": limit,

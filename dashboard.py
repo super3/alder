@@ -16,6 +16,7 @@ Entry point; the app lives in the src/ package:
     src/plaid_link.py  Plaid Link browser handshake
     src/accounts.py    account model: classification, labels, balances
     src/transactions.py  transaction rows and tax matching
+    src/taxes.py       2026 tax rates and the rough income estimate
     src/terminal.py    ANSI primitives: colors, boxes, sizing
     src/formatting.py  money and date formatting
     src/cache.py       TTL cache; src/envfile.py  .env parsing

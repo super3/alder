@@ -7,13 +7,15 @@ import json
 import tempfile
 import time
 import unittest
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from unittest import mock
 
 import src.accounts as accounts
 from src import properties
 from src import state
+from src import taxes
+from src.formatting import fmt_bal
 from src import views
 from src.terminal import BOLD, CYAN, DIM, RESET, strip
 from src.tests.support import (SAMPLE_ACCT, SAMPLE_TXN, reset_ui, sample_data,
@@ -349,6 +351,8 @@ class TestViews(unittest.TestCase):
         self.assertIn("TAXES", text)
         self.assertIn("no tax transactions", text)
         self.assertIn("TAXES ($0.00)", text)  # empty section still totals
+        self.assertIn("RENTAL ($0.00)", text)
+        self.assertIn("no rental transactions", text)
 
     def test_taxes_section_lists_tax_transactions(self):
         tax_txn = dict(SAMPLE_TXN, amount=-2500.0, status="sent",
@@ -382,12 +386,11 @@ class TestViews(unittest.TestCase):
         state.set_page("taxes")
         with mock.patch.object(views, "screen_size", lambda: (100, 16)):
             text = "\n".join(strip(l) for l in views.build_screen())
-        self.assertIn("… and 5 more", text)       # 5 shown, 5 folded
+        self.assertIn("… and 8 more", text)       # 2 shown, 8 folded
         self.assertIn("TAXES (-$145.00)", text)   # every txn, not just shown
-        # newest first: Sep 10 shown before Sep 06 (the visible rows)
-        self.assertLess(text.index("tax payment 9"),
-                        text.index("tax payment 5"))
-        self.assertNotIn("tax payment 2", text)   # folded away
+        # newest first: the most recent payment leads
+        self.assertIn("tax payment 9", text)
+        self.assertNotIn("tax payment 7", text)   # folded away
 
     def test_taxes_section_uses_available_height(self):
         # a tall screen shows every row: the old constant eight left
@@ -399,13 +402,14 @@ class TestViews(unittest.TestCase):
                 for i in range(10)]
         set_state(data=[(SAMPLE_ACCT, txns)], fetched_at=time.time())
         state.set_page("taxes")
-        lines = views.build_screen()  # 100x30 from setUp
+        with mock.patch.object(views, "screen_size", lambda: (100, 44)):
+            lines = views.build_screen()
         text = "\n".join(strip(l) for l in lines)
         self.assertNotIn("more", text)
         for i in range(10):
             self.assertIn(f"tax payment {i}", text)
         self.assert_rows_fit(lines)
-        self.assertLessEqual(len(lines), 30)
+        self.assertLessEqual(len(lines), 44)
 
     def test_taxes_section_includes_rental_income(self):
         # rental income is taxable: a rent deposit matched to a property's
@@ -425,10 +429,10 @@ class TestViews(unittest.TestCase):
             lines = views.build_screen()
         self.assert_rows_fit(lines)
         text = "\n".join(strip(l) for l in lines)
-        # net of everything shown: 2799 rent in minus 2500 tax out —
-        # income offsets the tax figure instead of inflating it
-        self.assertIn("TAXES ($299.00)", text)
+        # the rental income lives in its own box; the tax payment in its
+        self.assertIn("RENTAL ($2,799.00)", text)
         self.assertIn("Sample Rent", text)          # the rent deposit row
+        self.assertIn("TAXES (-$2,500.00)", text)
         self.assertIn("IRS", text)                  # the tax payment row
 
     def test_taxes_section_includes_rental_expenses(self):
@@ -452,7 +456,7 @@ class TestViews(unittest.TestCase):
             lines = views.build_screen()
         self.assert_rows_fit(lines)
         text = "\n".join(strip(l) for l in lines)
-        self.assertIn("TAXES ($2,349.87)", text)   # 2799 - 449.13
+        self.assertIn("RENTAL ($2,349.87)", text)   # 2799 - 449.13
         self.assertIn("Rent income", text)          # the pattern's label
         self.assertIn("HOA fee", text)
         self.assertIn("Sample Rent", text)
@@ -473,6 +477,7 @@ class TestViews(unittest.TestCase):
             text = "\n".join(strip(l) for l in views.build_screen())
         self.assertIn("no tax transactions", text)
         self.assertIn("TAXES ($0.00)", text)
+        self.assertIn("no rental transactions", text)
         self.assertNotIn("Sample Heights HOA", text)
 
     def test_property_detail_shows_category_breakdown(self):
@@ -504,7 +509,7 @@ class TestViews(unittest.TestCase):
         for name in ("RENT", "PROPERTY TAX", "LANDLORD INSURANCE",
                      "HOA FEES", "MAINTENANCE", "OTHER"):
             self.assertIn(name, text)
-        self.assertIn("(annual)", text)
+        self.assertNotIn("(annual)", text)  # the period is config, not UI
         self.assert_rows_fit(lines)
         self.assertLessEqual(len(lines), 30)
 
@@ -535,11 +540,93 @@ class TestViews(unittest.TestCase):
         self.assertNotIn("LANDLORD INSURANCE", text)
         for name in ("PROPERTY TAX", "HOA FEES", "MAINTENANCE", "OTHER"):
             self.assertIn(name, text)
-        self.assertIn("(annual)", text)
         self.assertIn("MONTHLY", text)
         self.assertIn("YEARLY", text)
         self.assert_rows_fit(lines)
         self.assertLessEqual(len(lines), 30)
+
+    def test_taxes_view_shows_estimate_section(self):
+        # the estimate box runs the tracked rental income through the
+        # rates; the figures come from src.taxes whatever they are
+        rent = dict(SAMPLE_TXN, amount=20000.0,
+                    bankDescription="Sample Rent",
+                    postedAt=date.today().replace(day=1).isoformat()
+                    + "T12:00:00Z")
+        prop = {"label": "Rental Property", "address": "123 Sample St",
+                "patterns": [{"match": "Sample Rent",
+                              "category": "Rent income"}]}
+        with mock.patch.object(properties, "load", return_value=[prop]), \
+             mock.patch.object(taxes, "CONFIG_FILE",
+                               Path("/nonexistent/.taxes.json")):
+            set_state(data=[(SAMPLE_ACCT, [rent])], fetched_at=time.time())
+            state.set_page("taxes")
+            lines = views.build_screen()
+        text = "\n".join(strip(l) for l in lines)
+        self.assertIn(f"ESTIMATE \u00b7 {date.today().year}", text)
+        self.assertIn("ESTIMATED INCOME", text)
+        self.assertIn("$20,000.00", text)
+        self.assertIn("FEDERAL TAX", text)
+        self.assertIn("GEORGIA TAX", text)
+        self.assertIn("TOTAL ESTIMATED TAX", text)
+        est = taxes.estimate(20000.0)
+        self.assertIn(fmt_bal(est["total"]), text)
+        self.assert_rows_fit(lines)
+
+    def test_taxes_view_shows_declared_other_income(self):
+        # non-rental income declared in .taxes.json joins the estimate
+        # base and shows as its own line
+        rent = dict(SAMPLE_TXN, amount=20000.0,
+                    bankDescription="Sample Rent",
+                    postedAt=date.today().replace(day=1).isoformat()
+                    + "T12:00:00Z")
+        prop = {"label": "Rental Property", "address": "123 Sample St",
+                "patterns": [{"match": "Sample Rent",
+                              "category": "Rent income"}]}
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        cfg = Path(tmp.name) / ".taxes.json"
+        cfg.write_text(json.dumps({"filing_status": "single",
+                                   "other_income": 50000}))
+        with mock.patch.object(properties, "load", return_value=[prop]), \
+             mock.patch.object(taxes, "CONFIG_FILE", cfg):
+            set_state(data=[(SAMPLE_ACCT, [rent])], fetched_at=time.time())
+            state.set_page("taxes")
+            lines = views.build_screen()
+            est = taxes.estimate(20000.0)   # config active: 20k + 50k
+            self.assertEqual(est["income"], 70000.0)
+        text = "\n".join(strip(l) for l in lines)
+        self.assertIn("OTHER INCOME (declared)", text)
+        self.assertIn("$50,000.00", text)
+        self.assertIn(fmt_bal(est["total"]), text)
+
+    def test_breakdown_shows_no_annual_marker(self):
+        # the period is declared in .properties.json; the breakdown
+        # shows plain figures — no "(annual)" cluttering the columns
+        prop = {"label": "Rental Property", "address": "123 Sample St",
+                "categories": [{"name": "Sample Dues", "period": "annual"}],
+                "patterns": [{"match": "Sample Dues",
+                              "category": "Sample Dues"}]}
+        # the 1st anchors coverage so the month is complete, and the
+        # previous month is never the in-flight one
+        first_prev = (date.today().replace(day=1)
+                      - timedelta(days=1)).replace(day=1)
+        anchor = dict(SAMPLE_TXN, amount=-12.0,
+                      bankDescription="Sample Store",
+                      postedAt=first_prev.isoformat() + "T12:00:00Z")
+        dues = dict(SAMPLE_TXN, amount=-480.0, bankDescription="Sample Dues",
+                    postedAt=first_prev.replace(day=5).isoformat()
+                    + "T12:00:00Z")
+        with mock.patch.object(properties, "load", return_value=[prop]):
+            set_state(data=[(SAMPLE_ACCT, [anchor, dues])],
+                      fetched_at=time.time())
+            state.set_sel(1)
+            state.set_view("detail")
+            lines = [strip(l) for l in views.build_screen()]
+        self.assertNotIn("(annual)", "\n".join(lines))
+        dues_row = next(l for l in lines if "Sample Dues" in l)
+        # the annual row reads as its monthly accrual, plainly
+        self.assertIn("-$40.00", dues_row)
+        self.assertIn("-$480.00", dues_row)
 
     def test_detail_view_fits_full_scroll_with_legend(self):
         # the row budget must leave room for the legend: a full page of

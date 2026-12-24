@@ -1,12 +1,15 @@
 """Box sections shared by the views: top bar, footer, account, taxes,
-and real-estate boxes.
+rental, estimate, and real-estate boxes.
 
 Every section is a pure function of its arguments — selection rows come
 in as `sel` rather than being read from shared state — so the views stay
 the only place that knows about navigation.
 """
 
+from datetime import date
+
 from src import properties
+from src import taxes
 from src.accounts import acct_balance, acct_label
 from src.formatting import fmt_bal
 from src.state import freshness
@@ -93,32 +96,21 @@ def account_section(W, data, name, sel, base=0, empty_msg="no accounts"):
     return box(title, CYAN, rows, W), items
 
 
-def taxes_section(W, H, data, linked, props):
-    """TAXES box: tax payments plus the rental position, newest first.
+def _rows_section(W, title, rows, linked, empty_msg, cap):
+    """One titled box of transaction rows: signed total in the title,
+    newest first, folded tail when the rows exceed the cap.
 
-    The row cap follows the screen height: everything that fits is
-    shown, and only a list taller than the box folds behind the
-    "… and N more" line.
+    `rows` are (account, txn, category) triples; a None category falls
+    back to the transaction's own label. `cap` is the most rows that fit
+    — the caller splits the available height between the sections.
     """
-    matches = [(a, t, None) for a, txns in data
-               for t in txns if is_tax_related(t)]
-    # rental income and the deductible expenses that offset it, each
-    # labelled with the matched pattern's category
-    matches += properties.rental_tax_txns(props, data)
-    matches.sort(key=lambda at: at[1].get("postedAt") or "", reverse=True)
-    # net of everything shown — tax payments and rental costs out,
-    # rental income in
-    total = sum(t.get("amount") or 0 for _, t, _ in matches)
-    title = f"TAXES ({GREEN}{fmt_bal(total)}{RESET})"
-    if not matches:
-        return box(title, CYAN,
-                   ["", f"{DIM}no tax transactions{RESET}", ""], W)
-    # rows that fit: screen - topbar(3) - blanks(2) - box borders(2)
-    # - the box's leading/trailing blank(2) - legend(1); the "more"
-    # line takes one of those when it appears
-    cap = max(H - 10, 3)
-    overflow = len(matches) > cap
-    shown = matches[:cap - 1] if overflow else matches
+    total = sum(t.get("amount") or 0 for _a, t, _c in rows)
+    full_title = f"{title} ({GREEN}{fmt_bal(total)}{RESET})"
+    if not rows:
+        return box(full_title, CYAN,
+                   ["", f"{DIM}{empty_msg}{RESET}", ""], W)
+    overflow = len(rows) > cap
+    shown = rows[:cap - 1] if overflow else rows
     desc_w = desc_width(W)
     body = [""]
     for a, t, category in shown:
@@ -126,9 +118,57 @@ def taxes_section(W, H, data, linked, props):
                              linked=(a.get("id"), t.get("id")) in linked,
                              category=category))
     if overflow:
-        body.append(f"{DIM}… and {len(matches) - len(shown)} more{RESET}")
+        body.append(f"{DIM}… and {len(rows) - len(shown)} more{RESET}")
     body.append("")
-    return box(title, CYAN, body, W)
+    return box(full_title, CYAN, body, W)
+
+
+def taxes_section(W, cap, data, linked):
+    """TAXES box: tax-payment transactions across all accounts."""
+    rows = [(a, t, None) for a, txns in data for t in txns
+            if is_tax_related(t)]
+    rows.sort(key=lambda r: r[1].get("postedAt") or "", reverse=True)
+    return _rows_section(W, "TAXES", rows, linked,
+                         "no tax transactions", cap)
+
+
+def rental_section(W, cap, data, linked, props):
+    """RENTAL box: rent income and the deductible expenses that offset
+    it, across every tracked rental — the income side of the tax picture,
+    kept apart from tax payments and any future other income."""
+    rows = properties.rental_tax_txns(props, data)
+    rows.sort(key=lambda r: r[1].get("postedAt") or "", reverse=True)
+    return _rows_section(W, "RENTAL", rows, linked,
+                         "no rental transactions", cap)
+
+
+def estimate_section(W, props, data):
+    """ESTIMATE box: a rough tax picture on the tracked income.
+
+    Income is the year-to-date net of every tracked rental plus any
+    declared non-rental income (.taxes.json), run through the 2026
+    federal and Georgia rates in src.taxes.
+    """
+    income = 0.0
+    for prop in props:
+        if properties.is_rental(prop):
+            income += sum(ytd for _n, _r, ytd, _a
+                          in properties.category_breakdown(prop, data))
+    est = taxes.estimate(income)
+    other = taxes.other_income()
+    rows = [("ESTIMATED INCOME", est["income"])]
+    if other:
+        rows.append(("OTHER INCOME (declared)", other))
+    rows += [
+        (f"FEDERAL TAX ({taxes.filing_status().replace('_', ' ')})",
+         est["federal"]),
+        (f"GEORGIA TAX ({taxes.GEORGIA_FLAT_RATE:.2%})", est["georgia"]),
+        ("TOTAL ESTIMATED TAX", est["total"]),
+    ]
+    body = [""] + [spread(f"{DIM}{label}{RESET}",
+                          f"{GREY}{BOLD}{fmt_bal(value)}{RESET}",
+                          W - 4) for label, value in rows] + [""]
+    return box(f"ESTIMATE · {date.today().year}", CYAN, body, W)
 
 
 def real_estate_section(W, properties_list, sel, base=0, data=None):

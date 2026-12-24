@@ -16,8 +16,9 @@ from src.formatting import fmt_bal
 from src.links import link_map
 from src.plaid import apply_rename, load_names
 from src.properties import category_breakdown, matched_txns
-from src.sections import (account_section, footer, real_estate_section,
-                          taxes_section, top_bar)
+from src.sections import (account_section, estimate_section, footer,
+                          real_estate_section, rental_section, taxes_section,
+                          top_bar)
 from src.terminal import (BOLD, CYAN, DIM, GREEN, GREY, HIDE_CURSOR, HOME,
                           MAGENTA, RED, RESET, box, screen_size, spread)
 from src.transactions import desc_width, txn_header, txn_line
@@ -107,8 +108,16 @@ def list_view(W, H, cash, credit, props, data, sel, list_off, scroll, page):
 
 
 def taxes_view(W, H, cash, data, linked, props, page):
+    # rental income and its deductible costs first — the income side —
+    # then the tax payments, then the estimate; the two row lists split
+    # the height left after the fixed estimate box and the chrome
+    cap = max((H - 22) // 2, 3)
     return (top_bar(W, cash, None, page) + [""]
-            + taxes_section(W, H, data, linked, props)
+            + rental_section(W, cap, data, linked, props)
+            + [""]
+            + taxes_section(W, cap, data, linked)
+            + [""]
+            + estimate_section(W, props, data)
             + ["", footer("←/→ tabs", refresh=True)])
 
 
@@ -174,11 +183,11 @@ def property_detail_view(W, H, prop, data, linked, offset, page):
     name); every transaction whose description matches one of them shows
     up here, newest first, with the pattern's category label (HOA fee,
     insurance, …) in the category column. Above the transactions sits a
-    box of monthly rates per category — rent, property tax, landlord
-    insurance, HOA fees, maintenance — each shown as a monthly and a
-    yearly figure for the current year to date, with both nets and the
-    period in the title; annual bills are marked "(annual)" and read as
-    their monthly accrual.
+    box of per-category figures — rent, property tax, landlord insurance,
+    HOA fees, maintenance — the MONTHLY column the steady-state rate and
+    the YEARLY column the actual year-to-date total, so a non-recurring
+    charge shows the same figure in both; bills declared "annual" read
+    as their monthly accrual. Both nets and the period sit in the title.
     """
     matches = matched_txns(prop, data)
     entries = [(a, t, category or "—") for a, t, category in matches]
@@ -189,31 +198,32 @@ def property_detail_view(W, H, prop, data, linked, offset, page):
     # one year source for the figures and the title's period label
     year = date.today().year
     rates = category_breakdown(prop, data, year=year)
-    # the wider of the words and the figures sets the column width so
-    # both numeric columns right-align under their headings
+    # the widest figure (or heading word) sets the column width so both
+    # numeric columns right-align under their headings
     width = max([len("MONTHLY"), len("YEARLY")]
-                + [len(fmt_bal(rate * 12)) for _n, rate, _a in rates])
+                + [len(fmt_bal(v)) for _n, r, y, _a in rates
+                   for v in (r, y)])
     b_rows = [" " * max(inner - 2 * width - 2, 0)
               + f"{DIM}{BOLD}{'MONTHLY':>{width}}  {'YEARLY':>{width}}{RESET}"]
     monthly_net = 0.0
-    for name, rate, annual in rates:
+    ytd_net = 0.0
+    for name, rate, yearly, annual in rates:
         monthly_net += rate
+        ytd_net += yearly
         rc = GREEN if rate >= 0 else GREY
         m = fmt_bal(rate)
-        y = fmt_bal(rate * 12)
+        y = fmt_bal(yearly)
         figures = (f"{rc}{BOLD}{m:>{width}}{RESET}  "
                    f"{rc}{BOLD}{y:>{width}}{RESET}")
-        if annual:
-            figures += f" {DIM}(annual){RESET}"
         b_rows.append(spread(f"{DIM}{name}{RESET}", figures, inner))
     breakdown = None
     if b_rows:
         nc = GREEN if monthly_net >= 0 else GREY
-        yearly_net = monthly_net * 12
+        yc = GREEN if ytd_net >= 0 else GREY
         breakdown = (f"NET \u00b7 {year} YTD"
                      f" ({nc}{BOLD}{fmt_bal(monthly_net)}/mo{RESET}"
                      f"{DIM} \u00b7 {RESET}"
-                     f"{nc}{BOLD}{fmt_bal(yearly_net)}/yr{RESET})",
+                     f"{yc}{BOLD}{fmt_bal(ytd_net)}/yr{RESET})",
                      b_rows)
     title = f"{prop.get('label') or 'Property'} \u00b7 TRANSACTIONS"
     return txn_list_view(W, H, page, data, title, "MATCHED TRANSACTIONS",

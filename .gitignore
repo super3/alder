@@ -47,3 +47,6 @@ coverage/
 
 # Hand-entered real estate (personal data)
 .properties.json
+
+# Tax config: filing status and non-rental income (personal data)
+.taxes.json

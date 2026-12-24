@@ -38,7 +38,7 @@ leave it silently just because it predates your change.
 The local data files are gitignored and must stay that way — never
 `git add -f` any of them: `.env`, `.plaid_token`, `.alder_cache.json`,
 `.plaid_names.json`, `.plaid_sync.json`, `.properties.json`,
-`.account_order.json`.
+`.account_order.json`, `.taxes.json`.
 
 ## Keep tests at 100% coverage
 
