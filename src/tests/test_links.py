@@ -88,6 +88,13 @@ class TestLinkMap(unittest.TestCase):
                       "postedAt": "2026-09-30"}])]
         self.assertEqual(links.link_map(data), {("a", "p1"), ("b", "p2")})
 
+    def test_malformed_date_does_not_link(self):
+        # non-empty but unparseable postedAt: the pair is skipped, not fatal
+        a, b = acct("a"), acct("b")
+        data = [(a, [txn("p1", -35.88, "not-a-date")]),
+                (b, [txn("p2", 35.88, "2026-12-10")])]
+        self.assertEqual(links.link_map(data), set())
+
 
 if __name__ == "__main__":
     unittest.main()
