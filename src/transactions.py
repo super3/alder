@@ -7,7 +7,7 @@ from src.terminal import BOLD, CYAN, DIM, GREEN, GREY, RESET, YELLOW
 
 DATE_W = 13   # 'Aug 10, 2026'
 CAT_W = 22    # category column width
-LINK_MARK = "» "   # leads rows whose transaction links another account
+LINK_MARK = "⚭ "   # marks rows whose transaction links another account
 LINK_BLANK = "  "  # unlinked rows keep the same width
 
 

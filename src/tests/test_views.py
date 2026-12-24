@@ -244,15 +244,15 @@ class TestViews(unittest.TestCase):
         lines = [strip(l) for l in views.build_screen()]
         row = next(l for l in lines if "-35.88" in l)
         # the icon sits just right of the name column
-        self.assertIn("»", row)
-        self.assertLess(row.index("TEST MERCHANT"), row.index("»"))
+        self.assertIn("⚭", row)
+        self.assertLess(row.index("TEST MERCHANT"), row.index("⚭"))
 
     def test_unlinked_rows_have_no_icon(self):
         set_state(data=sample_data(), fetched_at=time.time())
         state._ui["view"] = "detail"
         lines = [strip(l) for l in views.build_screen()]
         row = next(l for l in lines if "-50.00" in l)
-        self.assertNotIn("»", row)
+        self.assertNotIn("⚭", row)
 
     def test_property_detail_header_aligns_with_rows(self):
         # an inline header once drifted a column from the rows; the

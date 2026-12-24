@@ -76,11 +76,11 @@ class TestToFromColumn(unittest.TestCase):
              "categoryData": {"name": "Testing"}}
         linked = strip(txn_line(t, desc_w=40, linked=True))
         plain = strip(txn_line(t, desc_w=40))
-        self.assertIn("»", linked)
-        self.assertNotIn("»", plain)
+        self.assertIn("⚭", linked)
+        self.assertNotIn("⚭", plain)
         # icon comes after the name, before the category
-        self.assertLess(linked.index("Sample Person"), linked.index("»"))
-        self.assertLess(linked.index("»"), linked.index("Testing"))
+        self.assertLess(linked.index("Sample Person"), linked.index("⚭"))
+        self.assertLess(linked.index("⚭"), linked.index("Testing"))
         self.assertEqual(len(linked), len(plain))
 
     def test_icon_keeps_header_aligned(self):
