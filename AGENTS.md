@@ -42,9 +42,9 @@ The local data files are gitignored and must stay that way — never
 
 ## Keep tests at 100% coverage
 
-The suite covers every statement in the app, and CI enforces it:
-`coverage report --fail-under=100` fails the build on any drop. Before
-committing, run the suite the same way CI does:
+The suite covers every statement in the app. Before committing, run it
+under coverage and require a clean report — a drop is a defect, not a
+trade-off:
 
     python3 -m coverage run -m unittest discover -t . -s src/tests
     python3 -m coverage report --fail-under=100
