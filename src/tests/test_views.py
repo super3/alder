@@ -369,6 +369,9 @@ class TestViews(unittest.TestCase):
         self.assertEqual(text.count("TEST MERCHANT"), 0)
 
     def test_taxes_section_caps_and_sorts(self):
+        # a small screen: the box fills the height available to it and
+        # folds the rest behind the "more" line — the cap follows H,
+        # not a constant
         txns = [dict(SAMPLE_TXN, amount=-10.0 - i,
                      categoryData={"name": "Taxes"},
                      postedAt=f"2026-09-{i + 1:02d}T12:00:00Z",
@@ -376,12 +379,32 @@ class TestViews(unittest.TestCase):
                 for i in range(10)]
         set_state(data=[(SAMPLE_ACCT, txns)], fetched_at=time.time())
         state.set_page("taxes")
-        text = "\n".join(strip(l) for l in views.build_screen())
-        self.assertIn("… and 2 more", text)      # 8 shown, 2 folded
-        self.assertIn("TAXES (-$145.00)", text)   # 10+11+...+19, money out
-        # newest first: Sep 10 shown before Sep 03 (the 8 visible rows)
+        with mock.patch.object(views, "screen_size", lambda: (100, 16)):
+            text = "\n".join(strip(l) for l in views.build_screen())
+        self.assertIn("… and 5 more", text)       # 5 shown, 5 folded
+        self.assertIn("TAXES (-$145.00)", text)   # every txn, not just shown
+        # newest first: Sep 10 shown before Sep 06 (the visible rows)
         self.assertLess(text.index("tax payment 9"),
-                        text.index("tax payment 2"))
+                        text.index("tax payment 5"))
+        self.assertNotIn("tax payment 2", text)   # folded away
+
+    def test_taxes_section_uses_available_height(self):
+        # a tall screen shows every row: the old constant eight left
+        # most of the screen empty
+        txns = [dict(SAMPLE_TXN, amount=-10.0 - i,
+                     categoryData={"name": "Taxes"},
+                     postedAt=f"2026-09-{i + 1:02d}T12:00:00Z",
+                     bankDescription=f"tax payment {i}")
+                for i in range(10)]
+        set_state(data=[(SAMPLE_ACCT, txns)], fetched_at=time.time())
+        state.set_page("taxes")
+        lines = views.build_screen()  # 100x30 from setUp
+        text = "\n".join(strip(l) for l in lines)
+        self.assertNotIn("more", text)
+        for i in range(10):
+            self.assertIn(f"tax payment {i}", text)
+        self.assert_rows_fit(lines)
+        self.assertLessEqual(len(lines), 30)
 
     def test_taxes_section_includes_rental_income(self):
         # rental income is taxable: a rent deposit matched to a property's
@@ -406,6 +429,50 @@ class TestViews(unittest.TestCase):
         self.assertIn("TAXES ($299.00)", text)
         self.assertIn("Sample Rent", text)          # the rent deposit row
         self.assertIn("IRS", text)                  # the tax payment row
+
+    def test_taxes_section_includes_rental_expenses(self):
+        # the deductible costs of a rental offset its income in the
+        # taxes view: rent in, HOA out, the net figure on the title,
+        # each row labelled with its pattern's category
+        prop = {"label": "Rental Property", "address": "123 Sample St",
+                "patterns": [{"match": "Sample Rent",
+                              "category": "Rent income"},
+                             {"match": "Sample Heights HOA",
+                              "category": "HOA fee"}]}
+        rent = dict(SAMPLE_TXN, amount=2799.0, bankDescription="Sample Rent",
+                    postedAt="2026-12-05T12:00:00Z")
+        hoa = dict(SAMPLE_TXN, amount=-449.13,
+                   bankDescription="Sample Heights HOA",
+                   postedAt="2026-12-03T12:00:00Z")
+        with mock.patch.object(properties, "load", return_value=[prop]):
+            set_state(data=[(SAMPLE_ACCT, [rent, hoa])],
+                      fetched_at=time.time())
+            state.set_page("taxes")
+            lines = views.build_screen()
+        self.assert_rows_fit(lines)
+        text = "\n".join(strip(l) for l in lines)
+        self.assertIn("TAXES ($2,349.87)", text)   # 2799 - 449.13
+        self.assertIn("Rent income", text)          # the pattern's label
+        self.assertIn("HOA fee", text)
+        self.assertIn("Sample Rent", text)
+        self.assertIn("Sample Heights HOA", text)
+
+    def test_taxes_section_excludes_owner_occupied_costs(self):
+        # the home's HOA fee is not a deduction: with no rental income
+        # anywhere, the taxes box stays empty
+        prop = {"label": "Primary home", "address": "123 Sample St",
+                "patterns": [{"match": "Sample Heights HOA",
+                              "category": "HOA fee"}]}
+        hoa = dict(SAMPLE_TXN, amount=-449.13,
+                   bankDescription="Sample Heights HOA")
+        with mock.patch.object(properties, "load", return_value=[prop]):
+            set_state(data=[(SAMPLE_ACCT, [hoa])],
+                      fetched_at=time.time())
+            state.set_page("taxes")
+            text = "\n".join(strip(l) for l in views.build_screen())
+        self.assertIn("no tax transactions", text)
+        self.assertIn("TAXES ($0.00)", text)
+        self.assertNotIn("Sample Heights HOA", text)
 
     def test_credit_cards_live_in_credit_section(self):
         cc = dict(SAMPLE_ACCT, id="cc-1", nickname="Card 1111",

@@ -105,23 +105,40 @@ def matched_txns(prop, data):
 
 
 # a pattern category that reads as money coming in (e.g. "Rent income");
-# word-bounded so "Current" or "parent" never trip the "rent" branch
-_INCOME_RE = re.compile(r"\b(?:income|rent)", re.IGNORECASE)
+# word-bounded on both sides so "Current", "parent", or "Rental fee"
+# never trip the "rent" branch
+_INCOME_RE = re.compile(r"\b(?:income|rent)\b", re.IGNORECASE)
 
 
-def taxable_income_txns(props, data):
-    """(account, txn) pairs matched to a property as rental income.
+def _is_rental(prop):
+    """True when a property earns rent: one of its patterns carries an
+    income category (e.g. "Rent income").
 
-    Rental income is taxable, so it belongs in the Taxes view beside tax
-    payments. A transaction counts when it matches one of a property's
-    patterns and that pattern's category reads as income; cost categories
-    like HOA fees are left out, and uncategorized matches are too.
+    That marker separates a rental from an owner-occupied home: a
+    rental's matched costs are deductions against its rent, while the
+    home's HOA fees and utilities are personal costs that belong in no
+    tax figure.
+    """
+    return any(category and _INCOME_RE.search(category)
+               for _pattern, category in _patterns(prop))
+
+
+def rental_tax_txns(props, data):
+    """(account, txn, category) triples for the taxes view.
+
+    For every rental property: the rent income and the deductible
+    expenses that offset it — each categorized match of the property's
+    patterns, labelled with the pattern's category (HOA fee, Utilities,
+    …). Uncategorized matches are left out, and owner-occupied
+    properties never contribute: their costs are not deductions.
     """
     out = []
     for prop in props:
+        if not _is_rental(prop):
+            continue
         for _acct, t, category in matched_txns(prop, data):
-            if category and _INCOME_RE.search(category):
-                out.append((_acct, t))
+            if category:
+                out.append((_acct, t, category))
     return out
 
 
@@ -135,10 +152,16 @@ def monthly_balance(prop, data):
     and the current month is still in flight — either would dilute the
     figure. Returns None when nothing matches or no month is complete,
     so the caller can skip it rather than show a misleading zero.
+
+    A rental further skips months it earned no rent in: a tenant-
+    transition month carrying only a stray utility bill would otherwise
+    drag the average far below the property's real monthly net. Costs
+    inside an earning month still count.
     """
     matches = matched_txns(prop, data)
     if not matches:
         return None
+    rental = _is_rental(prop)
     # coverage starts at the earliest transaction anywhere in the data;
     # that month counts as complete only when coverage begins on the 1st
     dates = [t.get("postedAt") or t.get("createdAt") or ""
@@ -146,12 +169,22 @@ def monthly_balance(prop, data):
     earliest = min((d for d in dates if d), default="")
     partial = earliest[:7] if earliest and earliest[8:10] > "01" else None
     current = date.today().isoformat()[:7]
+    # the months a rental earned rent in: only those represent it
+    earning = set()
+    if rental:
+        for _acct, t, cat in matches:
+            month = (t.get("postedAt") or t.get("createdAt") or "")[:7]
+            if month and cat and _INCOME_RE.search(cat):
+                earning.add(month)
     months, total = set(), 0.0
     for _acct, t, _cat in matches:
         month = (t.get("postedAt") or t.get("createdAt") or "")[:7]
-        if month and month not in (partial, current):
-            total += t.get("amount") or 0
-            months.add(month)
+        if not month or month in (partial, current):
+            continue
+        if rental and month not in earning:
+            continue  # transition month: no rent earned in it
+        total += t.get("amount") or 0
+        months.add(month)
     if not months:
         return None
     return total / len(months)

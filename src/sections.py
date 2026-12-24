@@ -93,27 +93,40 @@ def account_section(W, data, name, sel, base=0, empty_msg="no accounts"):
     return box(title, CYAN, rows, W), items
 
 
-def taxes_section(W, data, linked, props):
-    """TAXES box: tax-related transactions across all accounts, newest first."""
-    matches = [(a, t) for a, txns in data for t in txns if is_tax_related(t)]
-    # rental income is taxable, so it belongs here beside tax payments
-    matches += properties.taxable_income_txns(props, data)
+def taxes_section(W, H, data, linked, props):
+    """TAXES box: tax payments plus the rental position, newest first.
+
+    The row cap follows the screen height: everything that fits is
+    shown, and only a list taller than the box folds behind the
+    "… and N more" line.
+    """
+    matches = [(a, t, None) for a, txns in data
+               for t in txns if is_tax_related(t)]
+    # rental income and the deductible expenses that offset it, each
+    # labelled with the matched pattern's category
+    matches += properties.rental_tax_txns(props, data)
     matches.sort(key=lambda at: at[1].get("postedAt") or "", reverse=True)
-    # net of everything shown — tax payments out, rental income in — so
-    # income can never inflate the tax figure the way an absolute-value
-    # sum used to
-    total = sum(t.get("amount") or 0 for _, t in matches)
+    # net of everything shown — tax payments and rental costs out,
+    # rental income in
+    total = sum(t.get("amount") or 0 for _, t, _ in matches)
     title = f"TAXES ({GREEN}{fmt_bal(total)}{RESET})"
     if not matches:
         return box(title, CYAN,
                    ["", f"{DIM}no tax transactions{RESET}", ""], W)
+    # rows that fit: screen - topbar(3) - blanks(2) - box borders(2)
+    # - the box's leading/trailing blank(2) - legend(1); the "more"
+    # line takes one of those when it appears
+    cap = max(H - 10, 3)
+    overflow = len(matches) > cap
+    shown = matches[:cap - 1] if overflow else matches
     desc_w = desc_width(W)
     body = [""]
-    for a, t in matches[:8]:
+    for a, t, category in shown:
         body.append(txn_line(t, desc_w,
-                             linked=(a.get("id"), t.get("id")) in linked))
-    if len(matches) > 8:
-        body.append(f"{DIM}… and {len(matches) - 8} more{RESET}")
+                             linked=(a.get("id"), t.get("id")) in linked,
+                             category=category))
+    if overflow:
+        body.append(f"{DIM}… and {len(matches) - len(shown)} more{RESET}")
     body.append("")
     return box(title, CYAN, body, W)
 

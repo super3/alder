@@ -260,22 +260,101 @@ class TestMonthlyBalance(unittest.TestCase):
         self.assertEqual(properties.monthly_balance(prop, data), -150.0)
 
 
-class TestTaxableIncomeTxns(unittest.TestCase):
+    def test_transition_month_without_rent_is_excluded(self):
+        # a rental's month with no rent earned (tenant transition: only
+        # a stray utility bill) must not drag the average down — the
+        # figure is the net of the months the property actually earned
+        # rent in; costs inside an earning month still count
+        prop = {"address": "1 Sample St", "label": "Rental Property",
+                "patterns": [{"match": "Sample Rent",
+                              "category": "Rent income"},
+                             {"match": "Sample Power",
+                              "category": "Utilities"}]}
+        data = [({"id": "a"}, [
+            {"postedAt": "2026-09-01", "amount": -12.0,
+             "bankDescription": "Sample Store"},
+            {"postedAt": "2026-09-20", "amount": -60.53,
+             "bankDescription": "Sample Power"},
+            {"postedAt": "2026-10-05", "amount": 2799.0,
+             "bankDescription": "Sample Rent"},
+            {"postedAt": "2026-10-05", "amount": -300.0,
+             "bankDescription": "Sample Power"},
+            {"postedAt": "2026-11-05", "amount": 2799.0,
+             "bankDescription": "Sample Rent"},
+            {"postedAt": "2026-11-05", "amount": -300.0,
+             "bankDescription": "Sample Power"},
+        ])]
+        # September earned no rent -> out; October/November net 2499 each
+        self.assertEqual(properties.monthly_balance(prop, data), 2499.0)
+
+    def test_rental_with_no_earning_month_returns_none(self):
+        # costs only, no rent anywhere yet: no month represents the
+        # property's monthly economics, so no figure rather than a
+        # misleading cost-only one
+        prop = {"address": "1 Sample St", "label": "Rental Property",
+                "patterns": [{"match": "Sample Heights HOA",
+                              "category": "HOA fee"}]}
+        data = [({"id": "a"}, [
+            {"postedAt": "2026-10-05", "amount": -449.13,
+             "bankDescription": "Sample Heights HOA"},
+        ])]
+        self.assertIsNone(properties.monthly_balance(prop, data))
+
+    def test_owner_occupied_average_ignores_the_rental_rule(self):
+        # the home earns no rent, so it is not a rental: its cost-only
+        # months still average (the negative figure is the point)
+        data = [({"id": "a"}, [
+            {"postedAt": "2026-10-01", "amount": -12.0,
+             "bankDescription": "Sample Store"},
+            {"postedAt": "2026-10-05", "amount": -200.0,
+             "bankDescription": "Sample Heights HOA"},
+            {"postedAt": "2026-11-05", "amount": -200.0,
+             "bankDescription": "Sample Heights HOA"},
+        ])]
+        self.assertEqual(properties.monthly_balance(self.PROP, data), -200.0)
+
+
+class TestRentalTaxTxns(unittest.TestCase):
     PROP = {"address": "1 Sample St", "label": "Rental Property",
             "patterns": [{"match": "Sample Rent",
                           "category": "Rent income"}]}
 
-    def test_income_category_is_included(self):
+    def test_income_is_included_with_its_category(self):
         data = [({"id": "a"}, [
             {"postedAt": "2026-12-05", "amount": 2799.0,
              "bankDescription": "Sample Rent"},
         ])]
-        out = properties.taxable_income_txns([self.PROP], data)
+        out = properties.rental_tax_txns([self.PROP], data)
         self.assertEqual(len(out), 1)
         self.assertEqual(out[0][0], {"id": "a"})
         self.assertEqual(out[0][1]["amount"], 2799.0)
+        self.assertEqual(out[0][2], "Rent income")
 
-    def test_cost_category_is_excluded(self):
+    def test_rental_expenses_are_included(self):
+        # the deductible costs offset the rent: an HOA fee matched to a
+        # rental shows in the taxes view beside the income, labelled
+        # with its pattern's category
+        prop = {"address": "1 Sample St", "label": "Rental Property",
+                "patterns": [{"match": "Sample Rent",
+                              "category": "Rent income"},
+                             {"match": "Sample Heights HOA",
+                              "category": "HOA fee"}]}
+        data = [({"id": "a"}, [
+            {"postedAt": "2026-12-05", "amount": 2799.0,
+             "bankDescription": "Sample Rent"},
+            {"postedAt": "2026-12-03", "amount": -449.13,
+             "bankDescription": "Sample Heights HOA"},
+        ])]
+        out = properties.rental_tax_txns([prop], data)
+        by_desc = {t["bankDescription"]: (t["amount"], cat)
+                   for _a, t, cat in out}
+        self.assertEqual(by_desc["Sample Rent"], (2799.0, "Rent income"))
+        self.assertEqual(by_desc["Sample Heights HOA"],
+                         (-449.13, "HOA fee"))
+
+    def test_owner_occupied_costs_never_contribute(self):
+        # the home's HOA fee is a personal cost, not a deduction: with
+        # no income category the property is not a rental
         prop = {"address": "1 Sample St", "label": "Primary home",
                 "patterns": [{"match": "Sample Heights HOA",
                               "category": "HOA fee"}]}
@@ -283,26 +362,39 @@ class TestTaxableIncomeTxns(unittest.TestCase):
             {"postedAt": "2026-12-05", "amount": -449.13,
              "bankDescription": "Sample Heights HOA"},
         ])]
-        self.assertEqual(properties.taxable_income_txns([prop], data), [])
+        self.assertEqual(properties.rental_tax_txns([prop], data), [])
 
     def test_uncategorized_match_is_excluded(self):
-        # a bare pattern carries no category, so it can't be called income
+        # a bare pattern carries no category: it can be neither income
+        # nor a deductible expense
         prop = {"address": "1 Sample St", "patterns": ["Sample Rent"]}
         data = [({"id": "a"}, [
             {"postedAt": "2026-12-05", "amount": 2799.0,
              "bankDescription": "Sample Rent"},
         ])]
-        self.assertEqual(properties.taxable_income_txns([prop], data), [])
+        self.assertEqual(properties.rental_tax_txns([prop], data), [])
+
+    def test_uncategorized_expense_on_a_rental_is_excluded(self):
+        prop = {"address": "1 Sample St", "label": "Rental Property",
+                "patterns": [{"match": "Sample Rent",
+                              "category": "Rent income"},
+                             "Sample Heights HOA"]}
+        data = [({"id": "a"}, [
+            {"postedAt": "2026-12-03", "amount": -449.13,
+             "bankDescription": "Sample Heights HOA"},
+        ])]
+        self.assertEqual(properties.rental_tax_txns([prop], data), [])
 
     def test_no_match_returns_empty(self):
         data = [({"id": "a"}, [
             {"postedAt": "2026-12-05", "amount": 100.0,
-             "bankDescription": "Publix"},
+             "bankDescription": "Sample Store"},
         ])]
-        self.assertEqual(properties.taxable_income_txns([self.PROP], data), [])
+        self.assertEqual(properties.rental_tax_txns([self.PROP], data), [])
 
     def test_income_word_alone_matches(self):
-        # "rent" need not appear: a category that reads as income counts
+        # "rent" need not appear: a category that reads as income makes
+        # the property a rental and the match taxable
         prop = {"address": "1 Sample St",
                 "patterns": [{"match": "Sample Deposit",
                               "category": "Income"}]}
@@ -310,10 +402,11 @@ class TestTaxableIncomeTxns(unittest.TestCase):
             {"postedAt": "2026-12-05", "amount": 500.0,
              "bankDescription": "Sample Deposit"},
         ])]
-        self.assertEqual(len(properties.taxable_income_txns([prop], data)), 1)
+        self.assertEqual(len(properties.rental_tax_txns([prop], data)), 1)
 
     def test_current_category_is_not_income(self):
-        # word boundary: "Current" holds the letters "rent" but is no income
+        # word boundary: "Current" holds the letters "rent" but is no
+        # income, so the property is not a rental and contributes nothing
         prop = {"address": "1 Sample St",
                 "patterns": [{"match": "Sample Transfer",
                               "category": "Current"}]}
@@ -321,7 +414,19 @@ class TestTaxableIncomeTxns(unittest.TestCase):
             {"postedAt": "2026-12-05", "amount": 100.0,
              "bankDescription": "Sample Transfer"},
         ])]
-        self.assertEqual(properties.taxable_income_txns([prop], data), [])
+        self.assertEqual(properties.rental_tax_txns([prop], data), [])
+
+    def test_rental_fee_is_not_income(self):
+        # the right-hand word boundary too: "Rental fee" is a cost, not
+        # rent money coming in
+        prop = {"address": "1 Sample St", "label": "Primary home",
+                "patterns": [{"match": "Sample Heights HOA",
+                              "category": "Rental fee"}]}
+        data = [({"id": "a"}, [
+            {"postedAt": "2026-12-05", "amount": -449.13,
+             "bankDescription": "Sample Heights HOA"},
+        ])]
+        self.assertEqual(properties.rental_tax_txns([prop], data), [])
 
 
 if __name__ == "__main__":

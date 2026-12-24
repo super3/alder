@@ -105,9 +105,9 @@ def list_view(W, H, cash, credit, props, data, sel, list_off, scroll, page):
             patch)
 
 
-def taxes_view(W, cash, data, linked, props, page):
+def taxes_view(W, H, cash, data, linked, props, page):
     return (top_bar(W, cash, None, page) + [""]
-            + taxes_section(W, data, linked, props)
+            + taxes_section(W, H, data, linked, props)
             + ["", footer("←/→ tabs", refresh=True)])
 
 
@@ -221,7 +221,7 @@ def layout():
     if page == "connect":
         return connect_view(W, data, page), patch
     if page == "taxes":
-        return taxes_view(W, cash, data, linked, props, page), patch
+        return taxes_view(W, H, cash, data, linked, props, page), patch
     if ui["view"] == "detail":
         # the selection spans accounts first, then properties: route the
         # detail view by where the selection sits
