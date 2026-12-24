@@ -10,12 +10,12 @@ import threading
 import time
 import unittest
 import urllib.error
-from datetime import date, timedelta
 from pathlib import Path
 from unittest import mock
 
 from src import accounts
 from src import plaid
+from src import plaid_sync
 from src.tests.support import FakeResponse
 
 
@@ -130,13 +130,17 @@ class TestPlaidConfig(unittest.TestCase):
 class TestPlaidApi(unittest.TestCase):
     def setUp(self):
         plaid._cache.clear()
-        plaid._history_cache.clear()
+        plaid._synced_at = 0.0
         self.tmp = tempfile.TemporaryDirectory()
         self.token_file = Path(self.tmp.name) / ".plaid_token"
+        sync_file = Path(self.tmp.name) / ".plaid_sync.json"
         self.stack = contextlib.ExitStack()
         self.stack.enter_context(mock.patch.object(plaid, "ENV_FILE",
                                                    Path(self.tmp.name) / "noenv"))
         self.stack.enter_context(mock.patch.object(plaid, "TOKEN_FILE", self.token_file))
+        # sync store on a temp path: tests never touch the real file
+        self.stack.enter_context(mock.patch.object(
+            plaid, "_sync_store", plaid_sync.SyncStore(sync_file)))
         self.stack.enter_context(mock.patch.dict(os.environ, {
             "PLAID_CLIENT_ID": "cid", "PLAID_SECRET": "sec",
             "PLAID_ACCESS_TOKEN": "access-x"}))
@@ -144,7 +148,7 @@ class TestPlaidApi(unittest.TestCase):
     def tearDown(self):
         self.stack.close()
         plaid._cache.clear()
-        plaid._history_cache.clear()
+        plaid._synced_at = 0.0
         self.tmp.cleanup()
 
     def http_error(self, body, code=400):
@@ -201,139 +205,102 @@ class TestPlaidApi(unittest.TestCase):
     def test_accounts_and_transactions_cached(self):
         with mock.patch("urllib.request.urlopen",
                         return_value=FakeResponse(
-                            {"accounts": [], "transactions": []})) as m:
+                            {"accounts": []})) as m:
             plaid.accounts()
             plaid.accounts()
             plaid.transactions()
             plaid.transactions()
-        # accounts once; transactions hits the recent and history windows
-        self.assertEqual(m.call_count, 3)
+        # accounts once (then cached); one sync pass (then cached in TTL)
+        self.assertEqual(m.call_count, 2)
 
-    def test_transactions_split_capped_range(self):
-        # a full-range response at the cap triggers a recursive split; the
-        # halves' results replace it, with boundary ids deduped
-        calls = []
-
-        def fake_post(path, payload):
-            calls.append(payload["start_date"] + ".." + payload["end_date"])
-            if len(calls) == 1:
-                return {"transactions": [{"transaction_id": str(i)}
-                                         for i in range(100)]}
-            if len(calls) == 2:
-                return {"transactions": [{"transaction_id": f"a{i}"}
-                                         for i in range(60)]}
-            # second half overlaps the first on one boundary id
-            return {"transactions": ([{"transaction_id": "a0"}]
-                                     + [{"transaction_id": f"b{i}"}
-                                        for i in range(59)])}
-        with mock.patch.object(plaid, "_post", side_effect=fake_post):
-            txns = plaid._fetch_all_transactions("2026-01-01", "2026-03-31")
-        self.assertEqual(len(calls), 3)     # full range + two halves
-        self.assertEqual(len(txns), 119)    # 60 + 60 - 1 deduped
-
-    def test_transactions_split_on_total_transactions(self):
-        # total_transactions is authoritative even below the 100-row cap
-        calls = []
-
-        def fake_post(path, payload):
-            calls.append(1)
-            if len(calls) == 1:
-                return {"transactions": [{"transaction_id": "x"}],
-                        "total_transactions": 5}
-            return {"transactions": []}
-        with mock.patch.object(plaid, "_post", side_effect=fake_post):
-            txns = plaid._fetch_all_transactions("2026-01-01", "2026-03-31")
-        self.assertEqual(len(calls), 3)  # full range + two halves
-        self.assertEqual(txns, [])
-
-    def test_transactions_fetches_recent_and_history_windows(self):
-        # the recent slice and the history slice are fetched as separate
-        # windows and merged newest first
-        end = date.today()
-        rs = (end - timedelta(days=plaid.RECENT_DAYS)).isoformat()
-        fs = (end - timedelta(days=plaid.TXN_DAYS)).isoformat()
-        calls = []
-
-        def fake_post(path, payload):
-            calls.append((payload["start_date"], payload["end_date"]))
-            if payload["start_date"] == rs:
-                return {"transactions": [
-                    {"transaction_id": "r1", "date": str(end)}]}
-            return {"transactions": [
-                {"transaction_id": "h1", "date": fs}]}
-
-        with mock.patch.object(plaid, "_post", side_effect=fake_post):
-            txns = plaid.transactions()
-        self.assertEqual(calls, [(rs, str(end)), (fs, rs)])
-        self.assertEqual([t["transaction_id"] for t in txns], ["r1", "h1"])
-
-    def test_merge_dedupes_and_sorts_newest_first(self):
-        # the boundary day belongs to both windows; it must appear once
-        windows = [
-            [{"transaction_id": "old", "date": "2026-10-01"},
-             {"transaction_id": "bnd", "date": "2026-12-09"}],
-            [{"transaction_id": "bnd", "date": "2026-12-09"},
-             {"transaction_id": "new", "date": "2026-12-23"}],
-        ]
-        out = plaid._merge_transactions(*windows)
-        self.assertEqual([t["transaction_id"] for t in out],
-                         ["new", "bnd", "old"])
-
-    def test_both_windows_cached_mean_no_api_calls(self):
-        # prime both windows as fresh: an hourly refresh must not fetch
-        end = date.today()
-        rs = end - timedelta(days=plaid.RECENT_DAYS)
-        fs = end - timedelta(days=plaid.TXN_DAYS)
-        now = time.time()
-        plaid._cache[f"plaid:txns:recent:{rs}:{end}"] = (
-            now, [{"transaction_id": "r1"}])
-        plaid._history_cache[f"plaid:txns:history:{fs}:{rs}"] = (
-            now, [{"transaction_id": "h1"}])
+    def test_first_sync_sends_no_cursor(self):
+        # a never-synced item is pulled in full: no cursor in the request
         with mock.patch.object(plaid, "_post",
-                               side_effect=AssertionError("must not fetch")):
-            txns = plaid.transactions()
-        self.assertEqual(sorted(t["transaction_id"] for t in txns),
-                         ["h1", "r1"])
+                               return_value={"added": [],
+                                             "has_more": False}) as m:
+            plaid.transactions()
+        path, payload = m.call_args[0]
+        self.assertEqual(path, "/transactions/sync")
+        self.assertNotIn("cursor", payload)
 
-    def test_history_refetches_after_its_daily_ttl(self):
-        # history older than its 24h TTL refetches; the recent slice,
-        # still inside its 1h TTL, is served from cache
-        end = date.today()
-        rs = end - timedelta(days=plaid.RECENT_DAYS)
-        fs = end - timedelta(days=plaid.TXN_DAYS)
-        now = time.time()
-        plaid._cache[f"plaid:txns:recent:{rs}:{end}"] = (
-            now, [{"transaction_id": "r1", "date": str(end)}])
-        plaid._history_cache[f"plaid:txns:history:{fs}:{rs}"] = (
-            now - plaid.HISTORY_TTL - 1, [{"transaction_id": "stale"}])
+    def test_sync_follows_pagination_and_advances_cursor(self):
+        # has_more returns another page carrying the previous cursor
         calls = []
 
         def fake_post(path, payload):
-            calls.append(payload["start_date"])
-            return {"transactions": [
-                {"transaction_id": "h-new", "date": fs.isoformat()}]}
-
+            calls.append(payload.get("cursor"))
+            if len(calls) == 1:
+                return {
+                            "added": [{"transaction_id": "a1",
+                                       "date": "2026-01-01"}],
+                        "next_cursor": "c1", "has_more": True}
+            return {
+                        "added": [{"transaction_id": "a2",
+                                   "date": "2026-02-01"}],
+                    "next_cursor": "c2", "has_more": False}
         with mock.patch.object(plaid, "_post", side_effect=fake_post):
             txns = plaid.transactions()
-        self.assertEqual(calls, [fs.isoformat()])  # only history refetched
-        self.assertEqual(sorted(t["transaction_id"] for t in txns),
-                         ["h-new", "r1"])
+        self.assertEqual(calls, [None, "c1"])   # no cursor, then c1
+        self.assertEqual([t["transaction_id"] for t in txns],
+                         ["a2", "a1"])          # newest first
+        self.assertEqual(plaid._sync_store.cursor("access-x"), "c2")
 
-    def test_transactions_capped_single_day_range_stops(self):
-        page = {"transactions": [{"transaction_id": str(i)}
-                                 for i in range(100)]}
-        with mock.patch.object(plaid, "_post", return_value=page) as m:
-            txns = plaid._fetch_all_transactions("2026-10-01", "2026-10-02")
-        self.assertEqual(len(txns), 100)
-        self.assertEqual(m.call_count, 1)  # a one-day range can't split
-
-    def test_transactions_stops_on_empty_page(self):
+    def test_delta_sync_sends_the_stored_cursor(self):
+        plaid._sync_store.set_cursor("access-x", "prev-cursor")
         with mock.patch.object(plaid, "_post",
-                               return_value={"transactions": []}):
+                               return_value={"added": [],
+                                             "has_more": False}) as m:
+            plaid.transactions()
+        self.assertEqual(m.call_args[0][1]["cursor"], "prev-cursor")
+
+    def test_sync_applies_modified_and_removed(self):
+        # a delta overwrites changed rows and drops removed ones
+        plaid._sync_store.apply("access-x", [{"transaction_id": "keep"},
+                                             {"transaction_id": "gone"},
+                                             {"transaction_id": "chg",
+                                              "amount": 1.0}], None, None)
+        resp = {
+            "added": [],
+            "modified": [{"transaction_id": "chg", "amount": 2.0}],
+            "removed": [{"transaction_id": "gone"}],
+            "has_more": False}
+        with mock.patch.object(plaid, "_post", return_value=resp):
+            txns = plaid.transactions()
+        by_id = {t["transaction_id"]: t for t in txns}
+        self.assertEqual(by_id["chg"]["amount"], 2.0)   # overwritten
+        self.assertNotIn("gone", by_id)                 # dropped
+        self.assertIn("keep", by_id)                    # untouched
+
+    def test_second_sync_within_ttl_makes_no_api_calls(self):
+        with mock.patch.object(plaid, "_post",
+                               return_value={"added": [
+                                   {"transaction_id": "x",
+                                    "date": "2026-01-01"}],
+                                   "has_more": False}) as m:
+            plaid.transactions()
+            self.assertEqual(m.call_count, 1)
+            plaid.transactions()       # inside SYNC_TTL: served from store
+            self.assertEqual(m.call_count, 1)
+
+    def test_resyncs_once_sync_ttl_expires(self):
+        with mock.patch.object(plaid, "_post",
+                               return_value={"added": [],
+                                             "has_more": False}) as m:
+            plaid.transactions()
+            self.assertEqual(m.call_count, 1)
+            plaid._synced_at = time.time() - plaid.SYNC_TTL - 1
+            plaid.transactions()       # aged out: syncs again
+            self.assertEqual(m.call_count, 2)
+
+    def test_sync_empty_page_returns_empty(self):
+        with mock.patch.object(plaid, "_post",
+                               return_value={"added": [],
+                                             "has_more": False}):
             self.assertEqual(plaid.transactions(), [])
 
-    def test_transactions_missing_key_returns_empty(self):
+    def test_sync_missing_key_returns_empty(self):
         with mock.patch.object(plaid, "_post", return_value={}):
+            # an empty response: no added or has_more, so one empty page
             self.assertEqual(plaid.transactions(), [])
 
     def test_institution_name(self):
@@ -402,10 +369,10 @@ class TestPlaidApi(unittest.TestCase):
 
         def fake_post(path, payload):
             # both items report the same transaction id: kept only once
-            return {"transactions": [
+            return {"added": [
                         {"transaction_id": "shared"},
                         {"transaction_id": f"only-{payload['access_token'][-1]}"}],
-                "total_transactions": 2}
+                    "has_more": False}
         with self.file_tokens_env(), \
              mock.patch.object(plaid, "_post", side_effect=fake_post):
             txns = plaid.transactions()
@@ -444,10 +411,21 @@ class TestPlaidApi(unittest.TestCase):
                 plaid_link.link_access_token(port=self.free_port(),
                                              timeout=0, open_browser=False)
 
-    def test_reset_cache(self):
+    def test_reset_cache_clears_account_cache(self):
         plaid._cache["x"] = (time.time(), 1)
         plaid.reset_cache()
         self.assertEqual(plaid._cache, {})
+
+    def test_reset_cache_forces_a_resync(self):
+        with mock.patch.object(plaid, "_post",
+                               return_value={"added": [],
+                                             "has_more": False}) as m:
+            plaid.transactions()
+            plaid.transactions()          # fresh: still one sync pass
+            self.assertEqual(m.call_count, 1)
+            plaid.reset_cache()           # drop the sync clock
+            plaid.transactions()          # syncs again
+            self.assertEqual(m.call_count, 2)
 
 
 class TestPlaidNormalization(unittest.TestCase):

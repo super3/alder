@@ -17,11 +17,12 @@ The browser Link handshake lives in plaid_link.py.
 
 import json
 import os
+import threading
 import time
 import urllib.error
 import urllib.request
-from datetime import date, timedelta
 
+from src import plaid_sync
 from src.cache import TTLCache
 from src.envfile import read as read_env_file
 from src.paths import app_root
@@ -32,16 +33,15 @@ ENVS = {
     "production": "https://production.plaid.com",
 }
 CACHE_TTL = 3600          # seconds between API refreshes (1 hour)
-TXN_DAYS = 90             # transaction window pulled from Plaid
-RECENT_DAYS = 14          # recent slice: pending and new txns live here
-TXN_PAGE_CAP = 100        # /transactions/get silently caps results at this
-HISTORY_TTL = 86400       # the history slice refreshes once a day
+SYNC_TTL = 300            # min seconds between /transactions/sync passes
 TOKEN_FILE = app_root() / ".plaid_token"
 ENV_FILE = app_root() / ".env"
 NAMES_FILE = app_root() / ".plaid_names.json"
 
 _cache = TTLCache(CACHE_TTL)
-_history_cache = TTLCache(HISTORY_TTL)
+_sync_store = plaid_sync.SyncStore()   # persisted cursors + transactions
+_sync_lock = threading.Lock()          # guards the store and _synced_at
+_synced_at = 0.0                       # when the last sync pass ran
 
 
 def config():
@@ -174,9 +174,16 @@ def load_names():
 
 
 def reset_cache():
-    """Drop cached API data (call after linking a new item)."""
+    """Drop cached API data (call after linking a new item).
+
+    The sync store keeps its cursors, so already-linked items resume
+    with cheap deltas; the freshly linked item has no cursor yet and is
+    pulled in full on the next pass.
+    """
+    global _synced_at
     _cache.clear()
-    _history_cache.clear()
+    with _sync_lock:
+        _synced_at = 0.0   # force a sync pass on the next transactions()
 
 
 def _accounts_for(token):
@@ -192,88 +199,48 @@ def accounts():
 
 
 def transactions():
-    """Raw Plaid transactions (last TXN_DAYS), cached, fully paginated.
+    """Raw Plaid transactions across every linked item, newest first.
 
-    Fetched as two windows so an hourly refresh stays cheap: the recent
-    slice — where pending and brand-new transactions live — refreshes on
-    the normal TTL, the older history slice only once a day. The day
-    where the windows meet belongs to both; the merge dedupes it.
+    Backed by Plaid's /transactions/sync. The first pass for an item
+    pulls its full history; later passes fetch only the delta since the
+    stored cursor, so a year of transactions costs one small call per
+    item per cycle and a restart resumes with deltas instead of a full
+    re-pull. The store persists between runs (see plaid_sync).
     """
-    end = date.today()
-    recent_start = end - timedelta(days=RECENT_DAYS)
-    full_start = end - timedelta(days=TXN_DAYS)
-    recent = _cache.get_or_fetch(
-        f"plaid:txns:recent:{recent_start}:{end}",
-        lambda: _fetch_all_transactions(recent_start.isoformat(),
-                                        end.isoformat()))
-    history = _history_cache.get_or_fetch(
-        f"plaid:txns:history:{full_start}:{recent_start}",
-        lambda: _fetch_all_transactions(full_start.isoformat(),
-                                        recent_start.isoformat()))
-    return _merge_transactions(history, recent)
+    global _synced_at
+    tokens = load_tokens()
+    with _sync_lock:
+        now = time.time()
+        if now - _synced_at >= SYNC_TTL:
+            for token in tokens:
+                _sync_pages(token, _sync_store.cursor(token))
+            _sync_store.save()
+            _synced_at = now
+        return _sync_store.all_transactions(tokens)
 
 
-def _merge_transactions(*windows):
-    """Combine fetched windows, newest first, deduped by transaction id."""
-    seen, out = set(), []
-    for txns in windows:
-        for t in txns:
-            tid = t.get("transaction_id")
-            if tid in seen:
-                continue
-            seen.add(tid)
-            out.append(t)
-    out.sort(key=lambda t: t.get("date") or "", reverse=True)
-    return out
+def _sync_pages(token, cursor):
+    """Pull one item's transactions from /transactions/sync, fully paged.
 
-
-def _fetch_all_transactions(start, end):
-    """Every transaction in [start, end] across every linked item."""
-    seen, out = set(), []
-    for token in load_tokens():
-        for t in _fetch_token_transactions(token, start, end):
-            tid = t.get("transaction_id")
-            if tid in seen:
-                continue
-            seen.add(tid)
-            out.append(t)
-    return out
-
-
-def _fetch_token_transactions(token, start, end):
-    """One item's transactions in [start, end], fully paginated.
-
-    /transactions/get silently returns only the ~100 most recent results
-    (count/offset are documented but rejected by the live API), so any
-    range that hits the cap is split in half and fetched recursively.
+    With no cursor this is the full history (delivered as `added` pages);
+    with a cursor it is the delta since that cursor. Each page is folded
+    into the store as it arrives and the cursor advances per page, so an
+    interrupted pull resumes exactly where it left off.
     """
-    def fetch(lo, hi):
-        data = _post("/transactions/get", {
-            "access_token": token,
-            "start_date": lo,
-            "end_date": hi,
-        })
-        batch = data.get("transactions") or []
-        total = data.get("total_transactions")
-        # truncate = fewer rows than the API says exist; fall back to the
-        # observed 100-row cap when total_transactions is absent
-        truncated = (len(batch) < total if total is not None
-                     else len(batch) >= TXN_PAGE_CAP)
-        lo_d, hi_d = date.fromisoformat(lo), date.fromisoformat(hi)
-        if truncated and lo_d < hi_d:
-            mid = lo_d + timedelta(days=(hi_d - lo_d).days // 2)
-            if lo_d < mid < hi_d:
-                return fetch(lo, mid.isoformat()) + fetch(mid.isoformat(), hi)
-        return batch
-
-    seen, out = set(), []
-    for t in fetch(start, end):
-        tid = t.get("transaction_id")
-        if tid in seen:
-            continue
-        seen.add(tid)
-        out.append(t)
-    return out
+    while True:
+        payload = {"access_token": token}
+        if cursor:
+            payload["cursor"] = cursor
+        resp = _post("/transactions/sync", payload)
+        # /transactions/sync returns the changed transactions as top-level
+        # added/modified/removed lists — siblings of next_cursor and
+        # has_more, NOT nested under a "transactions" object
+        _sync_store.apply(token, resp.get("added"), resp.get("modified"),
+                          resp.get("removed"))
+        cursor = resp.get("next_cursor") or cursor
+        _sync_store.set_cursor(token, cursor)
+        if not resp.get("has_more"):
+            return
 
 
 def _fetch_institution(token):

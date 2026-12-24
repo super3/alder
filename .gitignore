@@ -36,6 +36,9 @@ coverage/
 # Last-fetch cache (financial data; instant startup)
 .alder_cache.json
 
+# Plaid /transactions/sync state (financial data; cursors + history)
+.plaid_sync.json
+
 # Local account renames (Plaid account ids -> display names)
 .plaid_names.json
 
