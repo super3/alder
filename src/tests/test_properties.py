@@ -260,11 +260,11 @@ class TestMonthlyBalance(unittest.TestCase):
         self.assertEqual(properties.monthly_balance(prop, data), -150.0)
 
 
-    def test_transition_month_without_rent_is_excluded(self):
-        # a rental's month with no rent earned (tenant transition: only
-        # a stray utility bill) must not drag the average down — the
-        # figure is the net of the months the property actually earned
-        # rent in; costs inside an earning month still count
+    def test_transition_month_cost_counts_under_its_category(self):
+        # the dashboard figure is the steady-state net — the same
+        # per-category rates the breakdown shows: the transition month's
+        # one-off utility counts under OTHER, averaged over the months
+        # the utility was active in, without diluting the rent rate
         prop = {"address": "1 Sample St", "label": "Rental Property",
                 "patterns": [{"match": "Sample Rent",
                               "category": "Rent income"},
@@ -284,8 +284,10 @@ class TestMonthlyBalance(unittest.TestCase):
             {"postedAt": "2026-11-05", "amount": -300.0,
              "bankDescription": "Sample Power"},
         ])]
-        # September earned no rent -> out; October/November net 2499 each
-        self.assertEqual(properties.monthly_balance(prop, data), 2499.0)
+        # RENT 2799/mo; OTHER (60.53 + 300 + 300) over its 3 active months
+        self.assertAlmostEqual(
+            properties.monthly_balance(prop, data),
+            2799.0 - 660.53 / 3, places=2)
 
     def test_rental_with_no_earning_month_returns_none(self):
         # costs only, no rent anywhere yet: no month represents the
@@ -312,6 +314,181 @@ class TestMonthlyBalance(unittest.TestCase):
              "bankDescription": "Sample Heights HOA"},
         ])]
         self.assertEqual(properties.monthly_balance(self.PROP, data), -200.0)
+
+
+class TestCategoryBreakdown(unittest.TestCase):
+    PROP = {"address": "1 Sample St", "label": "Rental Property",
+            "patterns": [{"match": "Sample Rent", "category": "Rent income"},
+                         {"match": "Sample Heights HOA", "category": "HOA fee"},
+                         {"match": "Sample Tax", "category": "Property tax",
+                          "period": "annual"},
+                         {"match": "Sample Insure",
+                          "category": "Landlord insurance"},
+                         {"match": "Sample Repair",
+                          "category": "Maintenance"},
+                         {"match": "Sample Power", "category": "Utilities"},
+                         "Sample Misc"]}
+
+    def _data(self, rows):
+        # an unmatched row on the 1st anchors coverage so no month is
+        # treated as partial
+        return [({"id": "a"},
+                 [{"postedAt": "2026-09-01", "amount": -12.0,
+                   "bankDescription": "Sample Store"}]
+                 + [dict(postedAt=m, amount=a, bankDescription=d)
+                    for m, a, d in rows])]
+
+    def test_buckets_by_keyword(self):
+        data = self._data([
+            ("2026-11-05", 2799.0, "Sample Rent"),
+            ("2026-11-06", -300.0, "Sample Heights HOA"),
+            ("2026-11-07", -3600.0, "Sample Tax"),
+            ("2026-11-08", -600.0, "Sample Insure"),
+            ("2026-11-09", -450.0, "Sample Repair"),
+            ("2026-11-10", -60.53, "Sample Power"),
+            ("2026-11-11", -25.0, "Sample Misc"),
+        ])
+        out = {name: (rate, annual) for name, rate, annual
+               in properties.category_breakdown(self.PROP, data, year=2026)}
+        self.assertEqual(out["RENT"], (2799.0, False))
+        self.assertEqual(out["HOA FEES"], (-300.0, False))
+        # annual: one 3600 payment reads as a 300/mo accrual, still an
+        # outflow
+        self.assertEqual(out["PROPERTY TAX"], (-300.0, True))
+        self.assertEqual(out["LANDLORD INSURANCE"], (-600.0, False))
+        self.assertEqual(out["MAINTENANCE"], (-450.0, False))
+        # utilities and the uncategorized match land in OTHER
+        self.assertEqual(out["OTHER"], (-85.53, False))
+
+    def test_monthly_rate_averages_over_active_months(self):
+        prop = {"address": "1 Sample St", "label": "Rental Property",
+                "patterns": [{"match": "Sample Rent", "category": "Rent"}]}
+        data = self._data([("2026-10-05", 2799.0, "Sample Rent"),
+                           ("2026-11-05", 2601.0, "Sample Rent")])
+        out = {name: rate for name, rate, _a
+               in properties.category_breakdown(prop, data, year=2026)}
+        self.assertEqual(out["RENT"], 2700.0)
+
+    def test_annual_rate_is_the_years_total_over_12(self):
+        prop = {"address": "1 Sample St", "label": "Rental Property",
+                "patterns": [{"match": "Sample Tax",
+                              "category": "Property tax",
+                              "period": "annual"}]}
+        data = self._data([("2026-06-01", -3600.0, "Sample Tax")])
+        out = {name: rate for name, rate, _a
+               in properties.category_breakdown(prop, data, year=2026)}
+        self.assertEqual(out["PROPERTY TAX"], -300.0)
+
+    def test_year_parameter_pins_the_year(self):
+        # figures cover one calendar year: a 2025 bill never enters the
+        # 2026 figures
+        prop = {"address": "1 Sample St", "label": "Rental Property",
+                "patterns": [{"match": "Sample Tax",
+                              "category": "Property tax",
+                              "period": "annual"}]}
+        data = self._data([("2025-06-01", -3600.0, "Sample Tax"),
+                           ("2026-06-01", -2400.0, "Sample Tax")])
+        out = {name: rate for name, rate, _a
+               in properties.category_breakdown(prop, data, year=2026)}
+        self.assertEqual(out["PROPERTY TAX"], -200.0)  # 2400 / 12
+
+    def test_annual_rate_zero_when_only_current_month(self):
+        # an annual bill landing only in the in-flight month has no
+        # complete cycle yet: no rate rather than a misleading one
+        prop = {"address": "1 Sample St", "label": "Rental Property",
+                "patterns": [{"match": "Sample Tax",
+                              "category": "Property tax",
+                              "period": "annual"}]}
+        data = self._data([(date.today().isoformat(), -3600.0, "Sample Tax")])
+        out = {name: rate for name, rate, _a
+               in properties.category_breakdown(prop, data,
+                                                year=date.today().year)}
+        self.assertEqual(out["PROPERTY TAX"], 0.0)
+
+    def test_current_month_match_does_not_inflate_the_rate(self):
+        # a bill landing in the in-flight month counts toward neither
+        # the total nor the denominator. Two distinct months, whichever
+        # one happens to be in flight at run time: the rate stays the
+        # same month's rent, never a doubled total
+        prop = {"address": "1 Sample St", "label": "Rental Property",
+                "patterns": [{"match": "Sample Rent", "category": "Rent"}]}
+        data = self._data([("2026-11-05", 2799.0, "Sample Rent"),
+                           ("2026-12-05", 2799.0, "Sample Rent")])
+        out = {name: rate for name, rate, _a
+               in properties.category_breakdown(prop, data, year=2026)}
+        self.assertEqual(out["RENT"], 2799.0)  # not 5598
+
+    def test_transition_month_cost_visible_under_its_category(self):
+        # per-category rates divide by the months that category was
+        # active in, so a transition month's one-off cost is visible
+        # under its own category without diluting the other rates
+        prop = {"address": "1 Sample St", "label": "Rental Property",
+                "patterns": [{"match": "Sample Rent",
+                              "category": "Rent income"},
+                             {"match": "Sample Power",
+                              "category": "Utilities"}]}
+        data = self._data([
+            ("2026-09-20", -100.0, "Sample Power"),   # transition month
+            ("2026-10-05", 2799.0, "Sample Rent"),
+            ("2026-10-06", -100.0, "Sample Power"),   # recurring
+        ])
+        out = {name: rate for name, rate, _a
+               in properties.category_breakdown(prop, data, year=2026)}
+        self.assertEqual(out["RENT"], 2799.0)
+        # both months were active for the utility: -200 / 2
+        self.assertEqual(out["OTHER"], -100.0)
+
+    def test_rental_lists_all_categories_with_zeros(self):
+        # a missing bill is visible at a glance: every canonical
+        # category — OTHER included — appears even when nothing
+        # matched it
+        prop = {"address": "1 Sample St", "label": "Rental Property",
+                "patterns": [{"match": "Sample Rent",
+                              "category": "Rent income"}]}
+        data = self._data([("2026-11-05", 2799.0, "Sample Rent")])
+        names = [name for name, _r, _a
+                 in properties.category_breakdown(prop, data, year=2026)]
+        self.assertEqual(names, ["RENT", "PROPERTY TAX", "LANDLORD INSURANCE",
+                                 "HOA FEES", "MAINTENANCE", "OTHER"])
+
+    def test_owner_occupied_uses_home_categories_with_zeros(self):
+        # the home's breakdown lists its own categories — homeowner's
+        # insurance, not landlord insurance — zeros included so an
+        # untracked bill is visible
+        prop = {"address": "1 Sample St", "label": "Primary home",
+                "patterns": [{"match": "Sample Heights HOA",
+                              "category": "HOA fee"}]}
+        data = self._data([("2026-11-05", -449.13, "Sample Heights HOA")])
+        out = properties.category_breakdown(prop, data, year=2026)
+        names = [name for name, _r, _a in out]
+        self.assertEqual(names, ["PROPERTY TAX", "HOMEOWNER'S INSURANCE",
+                                 "HOA FEES", "MAINTENANCE", "OTHER"])
+        rates = {name: rate for name, rate, _a in out}
+        self.assertEqual(rates["HOA FEES"], -449.13)
+        self.assertEqual(rates["PROPERTY TAX"], 0.0)
+
+    def test_malformed_patterns_list_is_tolerated(self):
+        # patterns that is not a list: no annual categories, not a
+        # rental, the home breakdown with zeros — never a crash
+        prop = {"address": "1 Sample St", "patterns": "not a list"}
+        out = properties.category_breakdown(prop, [])
+        self.assertEqual([name for name, _r, _a in out],
+                         ["PROPERTY TAX", "HOMEOWNER'S INSURANCE",
+                          "HOA FEES", "MAINTENANCE", "OTHER"])
+        self.assertTrue(all(rate == 0.0 for _n, rate, _a in out))
+
+    def test_breakdown_category_falls_back_to_other(self):
+        self.assertEqual(properties.breakdown_category("Utilities", True),
+                         "OTHER")
+        self.assertEqual(properties.breakdown_category(None, True), "OTHER")
+        self.assertEqual(properties.breakdown_category("Repairs", True),
+                         "MAINTENANCE")
+        self.assertEqual(properties.breakdown_category("Rent income", True),
+                         "RENT")
+        # insurance buckets into each type's own label
+        self.assertEqual(
+            properties.breakdown_category("Homeowner insurance", False),
+            "HOMEOWNER'S INSURANCE")
 
 
 class TestRentalTaxTxns(unittest.TestCase):

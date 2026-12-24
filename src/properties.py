@@ -110,7 +110,7 @@ def matched_txns(prop, data):
 _INCOME_RE = re.compile(r"\b(?:income|rent)\b", re.IGNORECASE)
 
 
-def _is_rental(prop):
+def is_rental(prop):
     """True when a property earns rent: one of its patterns carries an
     income category (e.g. "Rent income").
 
@@ -134,7 +134,7 @@ def rental_tax_txns(props, data):
     """
     out = []
     for prop in props:
-        if not _is_rental(prop):
+        if not is_rental(prop):
             continue
         for _acct, t, category in matched_txns(prop, data):
             if category:
@@ -142,49 +142,144 @@ def rental_tax_txns(props, data):
     return out
 
 
-def monthly_balance(prop, data):
-    """Average net per month across complete months, else None.
+# the canonical breakdown categories per property type, in display
+# order, and the keywords that bucket a pattern's category label into
+# each; first match wins, so "Rent income" lands in RENT on its "rent"
+# keyword. Insurance is the one category named per type — a rental's is
+# landlord insurance, an owner-occupied home's is homeowner's insurance
+# — and the same "insur" keyword buckets both into their type's label.
+_RENTAL_CATEGORIES = [
+    ("RENT", ("rent", "income")),
+    ("PROPERTY TAX", ("tax",)),
+    ("LANDLORD INSURANCE", ("insur",)),
+    ("HOA FEES", ("hoa",)),
+    ("MAINTENANCE", ("maint", "repair", "upkeep")),
+]
+_HOME_CATEGORIES = [
+    ("PROPERTY TAX", ("tax",)),
+    ("HOMEOWNER'S INSURANCE", ("insur",)),
+    ("HOA FEES", ("hoa",)),
+    ("MAINTENANCE", ("maint", "repair", "upkeep")),
+]
+_OTHER = "OTHER"
 
-    Rent in, costs out: a rental reads positive, an owner-occupied home
-    negative. A month only counts when it is complete: the month the
-    data starts in is partial when the earliest transaction lands
-    mid-month (providers keep a history floor, not a month boundary),
-    and the current month is still in flight — either would dilute the
-    figure. Returns None when nothing matches or no month is complete,
-    so the caller can skip it rather than show a misleading zero.
 
-    A rental further skips months it earned no rent in: a tenant-
-    transition month carrying only a stray utility bill would otherwise
-    drag the average far below the property's real monthly net. Costs
-    inside an earning month still count.
+def breakdown_category(category, rental):
+    """The canonical bucket for a pattern's category label."""
+    if not category:
+        return _OTHER
+    low = category.lower()
+    for name, keywords in _RENTAL_CATEGORIES if rental else _HOME_CATEGORIES:
+        if any(k in low for k in keywords):
+            return name
+    return _OTHER
+
+
+def _coverage(data):
+    """(partial, current) month strings to exclude from averages.
+
+    The month the data starts in is partial when the earliest
+    transaction lands mid-month (providers keep a history floor, not a
+    month boundary); the current month is still in flight.
     """
-    matches = matched_txns(prop, data)
-    if not matches:
-        return None
-    rental = _is_rental(prop)
-    # coverage starts at the earliest transaction anywhere in the data;
-    # that month counts as complete only when coverage begins on the 1st
     dates = [t.get("postedAt") or t.get("createdAt") or ""
              for _a, txns in data for t in txns]
     earliest = min((d for d in dates if d), default="")
     partial = earliest[:7] if earliest and earliest[8:10] > "01" else None
     current = date.today().isoformat()[:7]
-    # the months a rental earned rent in: only those represent it
-    earning = set()
-    if rental:
-        for _acct, t, cat in matches:
-            month = (t.get("postedAt") or t.get("createdAt") or "")[:7]
-            if month and cat and _INCOME_RE.search(cat):
-                earning.add(month)
-    months, total = set(), 0.0
+    return partial, current
+
+
+def _annual_categories(prop):
+    """Category labels whose patterns are marked "period": "annual"."""
+    out = set()
+    pats = prop.get("patterns")
+    if not isinstance(pats, list):
+        return out
+    for p in pats:
+        if (isinstance(p, dict) and p.get("period") == "annual"
+                and isinstance(p.get("category", None), str)):
+            out.add(p["category"])
+    return out
+
+
+def category_breakdown(prop, data, year=None):
+    """(category, monthly rate, is annual) triples for a property.
+
+    Figures cover one calendar year — the current year to date by
+    default, or `year` when given — so the box never silently blends
+    years: in January the figures are that January's. Every matched
+    transaction is bucketed by its pattern's category label — for a
+    rental: rent, property tax, landlord insurance, HOA fees,
+    maintenance; for an owner-occupied home: property tax, homeowner's
+    insurance, HOA fees, maintenance — and anything else (utilities,
+    uncategorized matches) lands in OTHER. Every category, OTHER
+    included, is listed, zeros included, so an untracked bill is
+    visible at a glance. A monthly bill is its total over the complete
+    months it landed in that year; a bill marked "period": "annual" is
+    its accrual — the year's total divided by 12.
+    """
+    year = date.today().year if year is None else year
+    year_s = str(year)
+    rental = is_rental(prop)
+    matches = [(_a, t, c) for _a, t, c in matched_txns(prop, data)
+               if (t.get("postedAt") or t.get("createdAt") or "")[:4]
+               == year_s]
+    annual = {breakdown_category(c, rental)
+              for c in _annual_categories(prop)}
+    partial, current = _coverage(data)
+    totals, months = {}, {}
+    for _acct, t, cat in matches:
+        bucket = breakdown_category(cat, rental)
+        month = (t.get("postedAt") or t.get("createdAt") or "")[:7]
+        # the total and the denominator share one window: a bill in the
+        # partial or in-flight month counts toward neither. Each rate
+        # divides by the months that category was active in, so a one-off
+        # or ramp-up month is visible under its own category without
+        # diluting the others
+        if month and month not in (partial, current):
+            totals[bucket] = totals.get(bucket, 0.0) + (t.get("amount") or 0)
+            months.setdefault(bucket, set()).add(month)
+    names = [name for name, _k in (_RENTAL_CATEGORIES if rental
+                                   else _HOME_CATEGORIES)]
+    names.append(_OTHER)
+    out = []
+    for name in names:
+        m = months.get(name)
+        if not m:
+            rate = 0.0          # nothing landed in a complete month
+        elif name in annual:
+            rate = totals[name] / 12   # the year's bill, as an accrual
+        else:
+            rate = totals[name] / len(m)
+        out.append((name, rate, name in annual))
+    return out
+
+
+def monthly_balance(prop, data):
+    """The property's steady-state monthly net, or None when unknown.
+
+    Rent in, costs out: a rental reads positive, an owner-occupied home
+    negative. Each category contributes its total over the months it was
+    actually active in — the same per-category rates the breakdown box
+    shows — so the two figures always add up. A category active in only
+    part of the covered period is not diluted by the months before it
+    started (a ramp-up month where only one bill had begun would
+    otherwise drag the figure down), and the partial first month of the
+    data and the in-flight current month are excluded. Returns None
+    when nothing matched or no month is complete, so the caller can skip
+    it rather than show a misleading zero.
+    """
+    matches = matched_txns(prop, data)
+    if not matches:
+        return None
+    partial, current = _coverage(data)
+    active = False
     for _acct, t, _cat in matches:
         month = (t.get("postedAt") or t.get("createdAt") or "")[:7]
-        if not month or month in (partial, current):
-            continue
-        if rental and month not in earning:
-            continue  # transition month: no rent earned in it
-        total += t.get("amount") or 0
-        months.add(month)
-    if not months:
+        if month and month not in (partial, current):
+            active = True
+            break
+    if not active:
         return None
-    return total / len(months)
+    return sum(rate for _n, rate, _a in category_breakdown(prop, data))

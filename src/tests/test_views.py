@@ -7,6 +7,7 @@ import json
 import tempfile
 import time
 import unittest
+from datetime import date
 from pathlib import Path
 from unittest import mock
 
@@ -252,7 +253,7 @@ class TestViews(unittest.TestCase):
             lines = views.build_screen()
         self.assert_rows_fit(lines)
         text = "\n".join(strip(l) for l in lines)
-        self.assertIn("PROPERTY · Primary home · TRANSACTIONS", text)
+        self.assertIn("Primary home · TRANSACTIONS", text)
         self.assertIn("MATCHED TRANSACTIONS", text)
         self.assertIn("TEST MERCHANT", text)
         self.assertIn("HOA fee", text)   # the pattern's category label
@@ -312,7 +313,7 @@ class TestViews(unittest.TestCase):
             state.set_view("detail")
             lines = views.build_screen()
         text = "\n".join(strip(l) for l in lines)
-        self.assertIn("PROPERTY · Rental", text)
+        self.assertIn("Rental · TRANSACTIONS", text)
         self.assertIn("no matching transactions", text)
 
     def test_detail_routes_by_selection_not_just_view_flag(self):
@@ -473,6 +474,84 @@ class TestViews(unittest.TestCase):
         self.assertIn("no tax transactions", text)
         self.assertIn("TAXES ($0.00)", text)
         self.assertNotIn("Sample Heights HOA", text)
+
+    def test_property_detail_shows_category_breakdown(self):
+        # the box above the rows is the monthly P&L: column headings,
+        # every canonical category, the annual marker, and the
+        # year-to-date period in the title. The exact figures are pinned
+        # by the year-parameter tests in test_properties; this one stays
+        # structural so it passes in any month and any year
+        prop = {"label": "Rental Property", "address": "123 Sample St",
+                "patterns": [{"match": "Sample Rent",
+                              "category": "Rent income"},
+                             {"match": "Sample Heights HOA",
+                              "category": "HOA fee"},
+                             {"match": "Sample Tax",
+                              "category": "Property tax",
+                              "period": "annual"}]}
+        rent = dict(SAMPLE_TXN, amount=2799.0, bankDescription="Sample Rent",
+                    postedAt="2026-12-05T12:00:00Z")
+        with mock.patch.object(properties, "load", return_value=[prop]):
+            set_state(data=[(SAMPLE_ACCT, [rent])],
+                      fetched_at=time.time())
+            state.set_sel(1)
+            state.set_view("detail")
+            lines = views.build_screen()
+        text = "\n".join(strip(l) for l in lines)
+        self.assertIn(f"NET \u00b7 {date.today().year} YTD", text)
+        self.assertIn("MONTHLY", text)      # the column headings
+        self.assertIn("YEARLY", text)
+        for name in ("RENT", "PROPERTY TAX", "LANDLORD INSURANCE",
+                     "HOA FEES", "MAINTENANCE", "OTHER"):
+            self.assertIn(name, text)
+        self.assertIn("(annual)", text)
+        self.assert_rows_fit(lines)
+        self.assertLessEqual(len(lines), 30)
+
+    def test_primary_home_breakdown_uses_home_categories(self):
+        # the home gets the same box, with its own categories: property
+        # tax (annual), homeowner's insurance, HOA fees, maintenance —
+        # homeowner's, never landlord
+        prop = {"label": "Primary home", "address": "123 Sample St",
+                "patterns": [{"match": "Sample Heights HOA",
+                              "category": "HOA fee"},
+                             {"match": "Sample Tax",
+                              "category": "Property tax",
+                              "period": "annual"},
+                             {"match": "Sample Home Insure",
+                              "category": "Homeowner insurance"}]}
+        hoa = dict(SAMPLE_TXN, amount=-300.0,
+                   bankDescription="Sample Heights HOA",
+                   postedAt="2026-12-03T12:00:00Z")
+        with mock.patch.object(properties, "load", return_value=[prop]):
+            set_state(data=[(SAMPLE_ACCT, [hoa])],
+                      fetched_at=time.time())
+            state.set_sel(1)
+            state.set_view("detail")
+            lines = views.build_screen()
+        text = "\n".join(strip(l) for l in lines)
+        self.assertIn(f"NET \u00b7 {date.today().year} YTD", text)
+        self.assertIn("HOMEOWNER'S INSURANCE", text)
+        self.assertNotIn("LANDLORD INSURANCE", text)
+        for name in ("PROPERTY TAX", "HOA FEES", "MAINTENANCE", "OTHER"):
+            self.assertIn(name, text)
+        self.assertIn("(annual)", text)
+        self.assertIn("MONTHLY", text)
+        self.assertIn("YEARLY", text)
+        self.assert_rows_fit(lines)
+        self.assertLessEqual(len(lines), 30)
+
+    def test_detail_view_fits_full_scroll_with_legend(self):
+        # the row budget must leave room for the legend: a full page of
+        # transactions used to push the frame two rows past the screen,
+        # clipping the bottom border and the key legend
+        txns = [dict(SAMPLE_TXN, postedAt=f"2026-11-{i + 1:02d}")
+                for i in range(30)]
+        set_state(data=[(SAMPLE_ACCT, txns)], fetched_at=time.time())
+        state.set_view("detail")
+        lines = views.build_screen()  # 100x30 from setUp
+        self.assertLessEqual(len(lines), 30)
+        self.assertIn("q quit", "\n".join(strip(l) for l in lines))
 
     def test_credit_cards_live_in_credit_section(self):
         cc = dict(SAMPLE_ACCT, id="cc-1", nickname="Card 1111",

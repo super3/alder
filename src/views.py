@@ -7,6 +7,7 @@ so everything below layout() is a pure function of its arguments.
 """
 
 import sys
+from datetime import date
 
 from src import selection
 from src import state
@@ -14,7 +15,7 @@ from src.accounts import acct_balance, acct_label, acct_tail
 from src.formatting import fmt_bal
 from src.links import link_map
 from src.plaid import apply_rename, load_names
-from src.properties import matched_txns
+from src.properties import category_breakdown, matched_txns
 from src.sections import (account_section, footer, real_estate_section,
                           taxes_section, top_bar)
 from src.terminal import (BOLD, CYAN, DIM, GREEN, GREY, HIDE_CURSOR, HOME,
@@ -112,17 +113,23 @@ def taxes_view(W, H, cash, data, linked, props, page):
 
 
 def txn_list_view(W, H, page, data, title, label, entries, linked, offset,
-                  right, empty_msg):
+                  right, empty_msg, breakdown=None):
     """One scrollable transaction list: an account's or a property's.
 
     `entries` are (account, txn, category) triples, newest first; a None
     category falls back to the transaction's own label. `right` is the
-    prepared summary figure (balance or total). Returns the frame plus a
-    patch with the clamped scroll offset.
+    prepared summary figure (balance or total). `breakdown` is an
+    optional (title, rows) box rendered above the transactions — the
+    property's per-category net; its box chrome and rows shrink the
+    transaction window. Returns the frame plus a patch with the clamped
+    scroll offset.
     """
-    # rows for txns: screen - topbar(3) - blanks(2) - box borders(2)
-    #               - summary(1) - header(1) - legend(1)
-    max_rows = max(H - 10, 3)
+    # rows for txns: screen - topbar(3) - blank(1) - box borders(2)
+    # - body blanks + summary + header(4) - legend(2); the breakdown box
+    # adds its own borders, a separator blank, and its rows
+    breakdown = breakdown or None
+    chrome = 15 if breakdown else 12
+    max_rows = max(H - chrome - (len(breakdown[1]) if breakdown else 0), 3)
     off = max(0, min(offset, max(len(entries) - max_rows, 0)))
     end = min(off + max_rows, len(entries))
     inner = W - 4
@@ -139,10 +146,12 @@ def txn_list_view(W, H, page, data, title, label, entries, linked, offset,
                                  category=category))
     else:
         body.append(f"{DIM}{empty_msg}{RESET}")
-    return (top_bar(W, data, None, page) + [""]
-            + box(title, MAGENTA, body, W)
-            + ["", footer("↑/↓ scroll  esc/← back", refresh=True)],
-            {"offset": off})
+    frames = top_bar(W, data, None, page) + [""]
+    if breakdown:
+        frames += box(breakdown[0], CYAN, breakdown[1], W) + [""]
+    frames += box(title, MAGENTA, body, W)
+    frames += ["", footer("↑/↓ scroll  esc/← back", refresh=True)]
+    return frames, {"offset": off}
 
 
 def detail_view(W, H, data, linked, sel, offset, page):
@@ -164,18 +173,52 @@ def property_detail_view(W, H, prop, data, linked, offset, page):
     A property carries regex patterns in .properties.json (e.g. an HOA's
     name); every transaction whose description matches one of them shows
     up here, newest first, with the pattern's category label (HOA fee,
-    insurance, …) in the category column.
+    insurance, …) in the category column. Above the transactions sits a
+    box of monthly rates per category — rent, property tax, landlord
+    insurance, HOA fees, maintenance — each shown as a monthly and a
+    yearly figure for the current year to date, with both nets and the
+    period in the title; annual bills are marked "(annual)" and read as
+    their monthly accrual.
     """
     matches = matched_txns(prop, data)
     entries = [(a, t, category or "—") for a, t, category in matches]
     total = sum(t.get("amount") or 0 for _, t, _ in matches)
     color = GREEN if total >= 0 else GREY
     right = f"{DIM}TOTAL{RESET} {color}{BOLD}{fmt_bal(total)}{RESET}"
-    label = prop.get("label") or "Property"
-    title = f"PROPERTY · {label} · TRANSACTIONS"
+    inner = W - 4
+    # one year source for the figures and the title's period label
+    year = date.today().year
+    rates = category_breakdown(prop, data, year=year)
+    # the wider of the words and the figures sets the column width so
+    # both numeric columns right-align under their headings
+    width = max([len("MONTHLY"), len("YEARLY")]
+                + [len(fmt_bal(rate * 12)) for _n, rate, _a in rates])
+    b_rows = [" " * max(inner - 2 * width - 2, 0)
+              + f"{DIM}{BOLD}{'MONTHLY':>{width}}  {'YEARLY':>{width}}{RESET}"]
+    monthly_net = 0.0
+    for name, rate, annual in rates:
+        monthly_net += rate
+        rc = GREEN if rate >= 0 else GREY
+        m = fmt_bal(rate)
+        y = fmt_bal(rate * 12)
+        figures = (f"{rc}{BOLD}{m:>{width}}{RESET}  "
+                   f"{rc}{BOLD}{y:>{width}}{RESET}")
+        if annual:
+            figures += f" {DIM}(annual){RESET}"
+        b_rows.append(spread(f"{DIM}{name}{RESET}", figures, inner))
+    breakdown = None
+    if b_rows:
+        nc = GREEN if monthly_net >= 0 else GREY
+        yearly_net = monthly_net * 12
+        breakdown = (f"NET \u00b7 {year} YTD"
+                     f" ({nc}{BOLD}{fmt_bal(monthly_net)}/mo{RESET}"
+                     f"{DIM} \u00b7 {RESET}"
+                     f"{nc}{BOLD}{fmt_bal(yearly_net)}/yr{RESET})",
+                     b_rows)
+    title = f"{prop.get('label') or 'Property'} \u00b7 TRANSACTIONS"
     return txn_list_view(W, H, page, data, title, "MATCHED TRANSACTIONS",
                          entries, linked, offset, right,
-                         "no matching transactions")
+                         "no matching transactions", breakdown=breakdown)
 
 
 def layout():

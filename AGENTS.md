@@ -40,6 +40,18 @@ The local data files are gitignored and must stay that way — never
 `.plaid_names.json`, `.plaid_sync.json`, `.properties.json`,
 `.account_order.json`.
 
+## Keep tests at 100% coverage
+
+The suite covers every statement in the app, and CI enforces it:
+`coverage report --fail-under=100` fails the build on any drop. Before
+committing, run the suite the same way CI does:
+
+    python3 -m coverage run -m unittest discover -t . -s src/tests
+    python3 -m coverage report --fail-under=100
+
+New code ships with its tests in the same change; a commit that drops
+coverage below 100% is not done.
+
 ## Never commit or push without explicit instructions
 
 Do not run `git commit` or `git push` unless the user explicitly asks
